@@ -50,13 +50,27 @@ extract_raster_values <- function(grid, rasters) {
     return(grid)
 }
 
-extract_river_density <- function(grid, rivers, boundary = south_america) {
+# Drainage density = total channel length in a cell / the cell's LAND area (km/km2).
+# Dividing by land area, not cell area, matters for coastal cells, which are
+# partly sea (cells are kept from 10% land, MIN_OVERLAP).
+#
+# Channels: MERIT Hydro-Vector (Lin et al. 2021), the network extracted with a
+# CONSTANT drainage-density threshold (files pfaf_constant_Dd_6*; not the
+# variable-Dd network, whose channel threshold is predicted partly from climate).
+#
+# Revision (R1, drainage density): `min_order` keeps only channels of Strahler
+# order >= min_order (field strmOrder, 1-9). The main covariate uses all
+# channels (min_order = 1, unchanged); higher orders are a sensitivity check on
+# the channel definition (see add_river_order_density).
+extract_river_density <- function(grid, rivers, boundary = south_america, min_order = 1) {
     cat("Computing drainage density...\n")
     land <- st_union(st_make_valid(st_as_sf(boundary)))
     cell_land <- st_intersection(grid[, "CELL_ID"], land)
     cell_land$land_km2 <- as.numeric(st_area(cell_land)) / 1e6
 
-    clipped <- st_intersection(st_as_sf(rivers)["ID"], cell_land[, "CELL_ID"])
+    rivers <- st_as_sf(rivers)
+    rivers <- rivers[rivers$strmOrder >= min_order, ]
+    clipped <- st_intersection(rivers["ID"], cell_land[, "CELL_ID"])
     clipped$len_km <- as.numeric(st_length(clipped)) / 1000
     len_by_cell <- aggregate(len_km ~ CELL_ID, data = st_drop_geometry(clipped), FUN = sum)
 
@@ -79,6 +93,23 @@ extract_shp_values <- function(grid, shp, col_name, agg_fun) {
     return(res)
 }
 
+# Revision (R1, drainage density): Strahler-order thresholds for the
+# sensitivity check. Columns river_density_order2 and river_density_order3.
+RIVER_MIN_ORDERS <- c(2, 3)
+river_order_cols <- function() paste0("river_density_order", RIVER_MIN_ORDERS)
+
+# Revision: adds the order-thresholded densities to a grid if missing. Needed
+# because grids.rds was cached before this column existed; the river network
+# (not in the repository) is only read if a column is missing.
+add_river_order_density <- function(grid) {
+    for (k in RIVER_MIN_ORDERS) {
+        col <- paste0("river_density_order", k)
+        if (!col %in% names(grid))
+            grid[[col]] <- extract_river_density(grid, get_rivers(), min_order = k)
+    }
+    grid
+}
+
 .grid_cache <- NULL
 
 get_grid <- function(area_km2) {
@@ -88,6 +119,12 @@ get_grid <- function(area_km2) {
     }
     key <- area_label(area_km2)
     if (key %in% names(.grid_cache)) {
+        # Revision: extend old caches with the Strahler-order densities
+        if (!all(river_order_cols() %in% names(.grid_cache[[key]]))) {
+            kv(area_pretty(area_km2), "adding Strahler-order drainage densities ...")
+            .grid_cache[[key]] <<- add_river_order_density(.grid_cache[[key]])
+            saveRDS(.grid_cache, path)
+        }
         kv(area_pretty(area_km2), glue("{nrow(.grid_cache[[key]])} cells"), "cached")
         return(.grid_cache[[key]])
     }
@@ -95,6 +132,7 @@ get_grid <- function(area_km2) {
     grid <- make_grid(area_km2, south_america)
     grid <- extract_raster_values(grid, get_rasters())
     grid$river_density <- extract_river_density(grid, get_rivers())
+    grid <- add_river_order_density(grid)   # revision: sensitivity columns
     .grid_cache[[key]] <<- grid
     saveRDS(.grid_cache, path)
     kv(area_pretty(area_km2), glue("{nrow(grid)} cells"), "built and cached")

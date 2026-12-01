@@ -15,13 +15,19 @@ cache from scratch.
 | `projected_shp/south_america.*` | Natural Earth, Admin 0 countries, dissolved to a single South America polygon and reprojected to EPSG:6933. <https://www.naturalearthdata.com> | Public domain |
 | `c14dates.csv` | South American subset of the global food-production transition database in Gregorio de Souza, Ruiz-Pérez, Ruiz-Giralt, Lancelotti & Madella 2025, *Scientific Reports* 15:8301. <https://doi.org/10.1038/s41598-025-92782-3> | CC BY 4.0 |
 
+## Compiled by the authors
+
+| File | Contents |
+|---|---|
+| `fig4_arrows.csv` | Approximate initial expansion vectors drawn in Fig 4 (interpretive, from the homeland literature cited in the caption). Digitised from the originally submitted version of Fig 4, calibrated on the homeland positions (error 1–2 km); lon/lat of each arrow's start and tip. |
+
 ## Not included
 
 These are excluded because their licences do not permit redistribution.
 
 | File | Source |
 |---|---|
-| `projected_shp/rivers.*` | MERIT Hydro–Vector, Lin, Pan, Wood, Yamazaki & Allen 2021, *Scientific Data* 8:28. <https://doi.org/10.1038/s41597-021-00819-9> |
+| `projected_shp/rivers.*` | MERIT Hydro–Vector, Lin, Pan, Wood, Yamazaki & Allen 2021, *Scientific Data* 8:28. <https://doi.org/10.1038/s41597-021-00819-9>. The constant drainage-density network (`pfaf_constant_Dd_61` to `_67`), all Strahler orders; `grids.rds` also caches densities for orders ≥ 2 and ≥ 3. |
 | `projected_rasters/bio_15.tif` | WorldClim 2.1, precipitation seasonality (BIO15), Fick & Hijmans 2017. <https://worldclim.org> |
 | `projected_rasters/tri.tif` | Terrain ruggedness index, derived from WorldClim 2.1 elevation with `gdaldem TRI` (GDAL 3.8.4). |
 | `projected_rasters/npp.tif` | Net primary productivity, Global Agro-Ecological Zones (GAEZ), Fischer et al. 2008, IIASA/FAO. <https://gaez.fao.org> |

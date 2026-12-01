@@ -68,6 +68,30 @@ hotspot_panel <- function(grid, richness_col, title = NULL, base_size = 11, coor
         map_theme(base_size, coords)
 }
 
+# Revision (R1, multiple comparisons): FDR sensitivity sweep map. Shows which
+# main hotspots (Gi* > 1.96) are kept under the FDR definition and which drop
+# out. FDR hotspots are a subset of the main hotspots for any q < 0.05, so no
+# third class is needed.
+HOTSPOT_LIGHT_FILL <- "#E2A8A4"   # lighter shade of HOTSPOT_FILL (also Fig 4)
+FDR_DROPPED_FILL <- HOTSPOT_LIGHT_FILL
+
+fdr_panel <- function(grid, richness_col, title = NULL, base_size = 11, coords = TRUE) {
+    main <- grid[[glue("hotspot_{richness_col}")]]
+    fdr <- grid[[glue("hotspot_fdr_{richness_col}")]]
+    ggplot() +
+        land_base() +
+        geom_sf(data = grid, fill = NODATA_FILL, color = CELL_BORDER, linewidth = CELL_BORDER_WIDTH) +
+        geom_sf(data = grid[!is.na(grid[[richness_col]]), ], fill = COLD_FILL,
+                color = CELL_BORDER, linewidth = CELL_BORDER_WIDTH) +
+        geom_sf(data = grid[main & !fdr, ], fill = FDR_DROPPED_FILL,
+                color = CELL_BORDER, linewidth = CELL_BORDER_WIDTH) +
+        geom_sf(data = grid[fdr, ], fill = HOTSPOT_FILL,
+                color = CELL_BORDER, linewidth = CELL_BORDER_WIDTH) +
+        coastline() +
+        labs(title = title) +
+        map_theme(base_size, coords)
+}
+
 # Language families (Figure 1)
 
 family_group <- function(x, majors) {

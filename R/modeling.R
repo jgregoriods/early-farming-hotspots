@@ -1,5 +1,26 @@
-# Significance threshold for Gi* z-scores
+# Hotspots, farming age comparison and autologistic regression.
+#
+# Revision notes (PONE-D-26-45574, Reviewer 1), changes in this file:
+#   - hotspot_stats() also returns an FDR-controlled hotspot set (sensitivity check).
+#   - The plain (non-spatial) logistic model is no longer reported. A non-spatial
+#     fit is still made, but only to test its residuals for spatial
+#     autocorrelation (Moran's I), which justifies the spatial models.
+#   - Covariates are standardised within each fit, so effect sizes are comparable
+#     across cell areas and with the spatial GLMM (R/spatial_glmm.R).
+#   - Fits with complete or quasi-complete separation are refitted with Firth's
+#     bias-reduced logistic regression (brglm2).
+#   - Holm corrections: across the 20 settings per term, and within each model.
+
+# Significance threshold for Gi* z-scores.
+# Revision: this uncorrected threshold still DEFINES the main hotspot set. It is
+# the binary outcome of the regressions, not a per-cell inference, so it is not
+# corrected for multiple testing. Inference is done in the models, which are
+# corrected (see holm_* below). An FDR-controlled hotspot set is a sensitivity check.
 GI_THRESHOLD <- 1.96
+
+# Revision: false discovery rate for the sensitivity hotspots (Benjamini-Hochberg
+# on the one-sided Gi* p-values, within each grid and richness measure).
+FDR_Q <- 0.05
 
 hotspot_stats <- function(grid, richness_col) {
     analysis <- !is.na(grid[[richness_col]])
@@ -11,10 +32,23 @@ hotspot_stats <- function(grid, richness_col) {
     gi[analysis] <- as.numeric(localG(grid[[richness_col]][analysis], listw_gi, zero.policy = TRUE))
     hotspot <- !is.na(gi) & gi > GI_THRESHOLD
 
-    autocov <- rep(NA_real_, nrow(grid))
-    autocov[analysis] <- lag.listw(listw_nb, as.numeric(hotspot[analysis]), zero.policy = TRUE)
+    # Neighbour term for the autologistic model: share of a cell's neighbours that are hotspots
+    neighbour_share <- function(hot) {
+        out <- rep(NA_real_, nrow(grid))
+        out[analysis] <- lag.listw(listw_nb, as.numeric(hot[analysis]), zero.policy = TRUE)
+        out
+    }
 
-    return(data.frame(gi = gi, hotspot = hotspot, autocov = autocov))
+    # Revision (sensitivity check): one-sided p-value of each Gi* z-score (only
+    # high values count as hotspots), BH-adjusted within this grid. Cells with
+    # q < FDR_Q form the FDR hotspot set, with its own neighbour term.
+    gi_q <- rep(NA_real_, nrow(grid))
+    gi_q[analysis] <- p.adjust(pnorm(gi[analysis], lower.tail = FALSE), method = "BH")
+    hotspot_fdr <- !is.na(gi_q) & gi_q < FDR_Q
+
+    return(data.frame(gi = gi, hotspot = hotspot, autocov = neighbour_share(hotspot),
+                      gi_q = gi_q, hotspot_fdr = hotspot_fdr,
+                      autocov_fdr = neighbour_share(hotspot_fdr)))
 }
 
 dated_cells <- function(grid, richness_col, hotspot_col) {
@@ -23,6 +57,9 @@ dated_cells <- function(grid, richness_col, hotspot_col) {
     return(dated)
 }
 
+# Revision: the Wilcoxon comparison is descriptive. It ignores spatial
+# clustering, and its p-values are Holm-corrected across the 20 settings in
+# main.R (holm_across_settings).
 wilcoxon_dates <- function(dated, richness_col) {
     if (sum(dated$hotspot) < 3 || sum(dated$hotspot) > nrow(dated) - 3) {
         return(NULL)
@@ -38,9 +75,10 @@ wilcoxon_dates <- function(dated, richness_col) {
     ))
 }
 
-# Logistic and autologistic regression
+# Autologistic regression
 
 ENV_VARS <- c("npp", "bio_15", "tri", "river_density")
+COVARIATES <- c("farming_age", ENV_VARS)
 MIN_FIT_CELLS <- 5
 
 test_spatial_autocorrelation <- function(model, grid) {
@@ -51,14 +89,21 @@ test_spatial_autocorrelation <- function(model, grid) {
     return(moran_test)
 }
 
-coef_rows <- function(model, target, model_label, cell_size, n, n_hotspot, moran) {
-    tab <- summary(model)$coefficients
+# Revision: `estimator` records whether a fit is maximum likelihood ("ML") or
+# Firth ("Firth", see fit_autologistic).
+# Revision: the plain-model rows are gone. `moran_nonspatial_*` holds the
+# residual Moran's I of the non-spatial fit (diagnostic only).
+coef_rows <- function(res, target, cell_size) {
+    tab <- summary(res$model_auto)$coefficients
     data.frame(
-        target = target, area_km2 = cell_size, model = model_label,
-        n = n, n_hotspot = n_hotspot, term = rownames(tab),
+        target = target, area_km2 = cell_size, model = "autologistic",
+        estimator = res$estimator,
+        n = res$n, n_hotspot = res$n_hotspot, term = rownames(tab),
         estimate = tab[, "Estimate"], std_error = tab[, "Std. Error"],
         z_value = tab[, "z value"], p_value = tab[, "Pr(>|z|)"],
-        moran_i = moran$estimate[["Moran I statistic"]], moran_p = moran$p.value,
+        moran_i = res$moran_auto$estimate[["Moran I statistic"]], moran_p = res$moran_auto$p.value,
+        moran_nonspatial_i = res$moran_nonspatial$estimate[["Moran I statistic"]],
+        moran_nonspatial_p = res$moran_nonspatial$p.value,
         row.names = NULL
     )
 }
@@ -72,32 +117,112 @@ fit_quietly <- function(expr) {
     list(value = value, warnings = warnings)
 }
 
-fit_pair <- function(grid, richness_col, cell_size) {
+# Revision: glm warnings that signal (quasi-)complete separation or a failed
+# IRLS fit. In those cases ML estimates and Wald p-values are unreliable
+# (e.g. the 250k genealogical-polygon fit gave p ~ 1).
+SEPARATION_WARNINGS <- "fitted probabilities numerically 0 or 1|algorithm did not converge"
+
+# Replaces fit_pair(). Changes from fit_pair():
+#   - hotspot_col / autocov_col are arguments, so the same function fits the main
+#     (Gi* > 1.96) and FDR hotspot sets.
+#   - the plain model is fitted only for the Moran's I diagnostic, not reported.
+#   - covariates are standardised (mean 0, SD 1 over the cells in the fit). The
+#     neighbour term (a proportion, 0-1) is left on its natural scale.
+#   - a separated autologistic fit is refitted with Firth's penalty.
+# As before, only dated cells enter the fit (complete.cases on farming_age).
+fit_autologistic <- function(grid, richness_col,
+                             hotspot_col = glue("hotspot_{richness_col}"),
+                             autocov_col = glue("autocov_{richness_col}")) {
     grid_t <- grid[!is.na(grid[[richness_col]]), ]
     df <- data.frame(
-        hotspot = as.integer(grid_t[[glue("hotspot_{richness_col}")]]),
+        hotspot = as.integer(grid_t[[hotspot_col]]),
         farming_age = grid_t$farming_age,
         st_drop_geometry(grid_t[, ENV_VARS, drop = FALSE]),
-        autocov = grid_t[[glue("autocov_{richness_col}")]]
+        autocov = grid_t[[autocov_col]]
     )
 
     keep <- complete.cases(df)
     grid_fit <- grid_t[keep, ]
     df <- df[keep, ]
 
-    fmla <- paste("hotspot ~ farming_age +", paste(ENV_VARS, collapse = " + "))
-    plain <- fit_quietly(glm(as.formula(fmla), family = binomial(), data = df))
-    auto <- fit_quietly(glm(as.formula(paste(fmla, "+ autocov")), family = binomial(), data = df))
-    model <- plain$value
-    model_auto <- auto$value
+    # Revision: standardise covariates
+    df[COVARIATES] <- lapply(df[COVARIATES], function(v) as.numeric(scale(v)))
 
-    moran <- test_spatial_autocorrelation(model, grid_fit)
-    moran_auto <- test_spatial_autocorrelation(model_auto, grid_fit)
+    fmla <- paste("hotspot ~", paste(COVARIATES, collapse = " + "))
+
+    # Non-spatial fit: diagnostic only. Strong residual autocorrelation here is
+    # the reason for using spatial models; its coefficients are not reported.
+    nonspatial <- fit_quietly(glm(as.formula(fmla), family = binomial(), data = df))
+
+    fmla_auto <- as.formula(paste(fmla, "+ autocov"))
+    auto <- fit_quietly(glm(fmla_auto, family = binomial(), data = df))
+    estimator <- "ML"
+
+    # Revision: Firth fallback. brglmFit with type = "AS_mean" is Firth's
+    # bias-reduced estimator (equal to the Jeffreys-prior penalised likelihood
+    # for logistic regression). It always gives finite estimates under
+    # separation. Used only when ML fails, and flagged in every table.
+    if (any(grepl(SEPARATION_WARNINGS, auto$warnings))) {
+        ml_warnings <- auto$warnings
+        auto <- fit_quietly(glm(fmla_auto, family = binomial(), data = df,
+                                method = brglm2::brglmFit, type = "AS_mean"))
+        auto$warnings <- c(paste("ML:", ml_warnings), auto$warnings,
+                           "refitted with Firth's bias-reduced logistic regression")
+        estimator <- "Firth"
+    }
 
     return(list(
-        model = model, model_auto = model_auto,
-        moran = moran, moran_auto = moran_auto,
+        model_auto = auto$value,
+        estimator = estimator,
+        moran_nonspatial = test_spatial_autocorrelation(nonspatial$value, grid_fit),
+        moran_auto = test_spatial_autocorrelation(auto$value, grid_fit),
         n = nrow(df), n_hotspot = sum(df$hotspot),
-        warnings = unique(c(plain$warnings, auto$warnings))
+        # Non-spatial fit warnings are not reported: that fit is diagnostic only
+        warnings = unique(auto$warnings)
     ))
+}
+
+# Revision (R1, multiple comparisons). Two Holm (family-wise) corrections:
+#
+# holm_across_settings: for each term (and model / hotspot definition), adjusts
+#   the p-values of that term across the 20 settings (5 cell areas x 2 richness
+#   measures x 2 datasets). It answers "is the effect significant in any setting,
+#   allowing for having looked at 20?". This is the correction in the tables.
+#   The 20 settings overlap heavily, so Holm is conservative.
+#
+# holm_within_model: adjusts the p-values of the five substantive predictors
+#   within each fit. The intercept and the neighbour term (a nuisance covariate
+#   for spatial dependence) are left out of the family.
+#
+# Rows outside a family (intercepts; the neighbour term within models) get NA.
+
+# adjust_across_settings: the general version, any p.adjust method. Reviewer 1
+# named Bonferroni, so Bonferroni-adjusted p-values are also written to the
+# coefficient CSVs, for the response letter. Holm is uniformly more powerful
+# than Bonferroni with the same family-wise error guarantee, so the tables use Holm.
+adjust_across_settings <- function(df, p_col = "p_value", group_cols = "term",
+                                   exclude_terms = "(Intercept)", method = "holm") {
+    out <- rep(NA_real_, nrow(df))
+    use <- if ("term" %in% names(df)) !df$term %in% exclude_terms else rep(TRUE, nrow(df))
+    groups <- if (length(group_cols)) interaction(df[group_cols], drop = TRUE) else factor(rep(1, nrow(df)))
+    for (g in levels(groups)) {
+        i <- which(use & groups == g)
+        out[i] <- p.adjust(df[[p_col]][i], method = method)
+    }
+    out
+}
+
+holm_across_settings <- function(...) adjust_across_settings(..., method = "holm")
+bonferroni_across_settings <- function(...) adjust_across_settings(..., method = "bonferroni")
+
+holm_within_model <- function(df, p_col = "p_value",
+                              fit_cols = c("model", "target", "area_km2"),
+                              family_terms = COVARIATES) {
+    out <- rep(NA_real_, nrow(df))
+    fits <- interaction(df[fit_cols], drop = TRUE)
+    for (g in levels(fits)) {
+        i <- which(fits == g & df$term %in% family_terms)
+        out[i] <- p.adjust(df[[p_col]][i], method = "holm")
+    }
+    out
 }
