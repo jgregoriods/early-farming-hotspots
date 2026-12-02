@@ -1,7 +1,7 @@
-# Early farming and hotspots of linguistic diversity in South America
+# Early plant cultivation and hotspots of linguistic diversity in South America
 
-Analysis code for Gregorio de Souza, Ruiz-Pérez & van Gijn, *Early Farming and
-Hotspots of Linguistic Diversity in South America*.
+Analysis code for Gregorio de Souza, Ruiz-Pérez & van Gijn, *Early Plant Cultivation
+and Hotspots of Linguistic Diversity in South America*.
 
 ## Running it
 

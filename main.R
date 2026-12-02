@@ -481,14 +481,15 @@ for (k in seq_len(nrow(homelands)))
 save_figure(here("plots", "SI", "S3_Fig.tif"), p_homelands, width = 6.5, height = 7.5)
 
 # Figure 4
-# Family homelands, hotspots and early farming
+# Family homelands, hotspots and early plant cultivation
 #
 # Revision: Fig 4 used to be made in QGIS from another project's output,
 # with the expansion arrows and site letters drawn by hand
 # afterwards. It is now drawn here from this pipeline's hotspots, so it always
 # matches Figs 2-3. Checked (2026-12-01): the QGIS version used the same 33
 # hotspot cells and the same homeland coordinates. After the Glottography fix
-# of 2026-12-02 (R/load_data.R) there are 35 hotspot cells at this resolution.
+# of 2026-12-02 (R/load_data.R) and the switch to BH-FDR hotspots, there are
+# 29 hotspot cells at this resolution.
 # The arrows are interpretive ("initial, approximate vectors of expansion", see
 # caption); they were digitised from the submitted figure (calibrated on the
 # homeland positions, error 1-2 km) into data/fig4_arrows.csv and can be
@@ -533,7 +534,7 @@ p_fig4 <- ggplot() +
     geom_segment(data = fig4_arrows, aes(x = x0, y = y0, xend = x1, yend = y1),
                  linewidth = 0.45, color = "black",
                  arrow = arrow(length = unit(1.6, "mm"), type = "closed")) +
-    geom_sf(data = oldest_dates, aes(shape = "Early farming"),
+    geom_sf(data = oldest_dates, aes(shape = "Early plant cultivation"),
             size = 2.2, fill = "white", color = "black", stroke = 0.45) +
     geom_sf(data = fig4_homelands, shape = 15, size = 2.6, color = "black") +
     # Labels at fixed positions (force = 0: ggrepel used only for the white
@@ -547,7 +548,9 @@ p_fig4 <- ggplot() +
                              size = 3, color = "grey20", bg.color = "white", bg.r = 0.15,
                              force = 0, force_pull = 0, segment.color = NA, seed = 42) +
     scale_fill_manual(name = NULL, values = c(`Genealogical hotspot` = HOTSPOT_LIGHT_FILL)) +
-    scale_shape_manual(name = NULL, values = c(`Early farming` = 22)) +
+    # Revision (R1, terminology; new title): "Early farming" -> "Early plant
+    # cultivation"
+    scale_shape_manual(name = NULL, values = c(`Early plant cultivation` = 22)) +
     coord_sf(xlim = FIG4_XLIM, ylim = FIG4_YLIM, expand = FALSE) +
     map_theme() +
     theme(legend.position = "inside", legend.position.inside = c(0.98, 0.98),
@@ -556,9 +559,9 @@ p_fig4 <- ggplot() +
           legend.background = element_rect(fill = alpha("white", 0.85), color = NA),
           panel.border = element_rect(fill = NA, color = "grey20", linewidth = 0.4))
 
-section("Figure 4: homelands, hotspots and early farming")
+section("Figure 4: homelands, hotspots and early plant cultivation")
 kv("Expansion arrows", nrow(fig4_arrows), "data/fig4_arrows.csv")
-kv("Early farming dates shown", nrow(oldest_dates), ">= 8,000 cal BP")
+kv("Early cultivation dates shown", nrow(oldest_dates), ">= 8,000 cal BP")
 save_figure(here("plots", "Fig4.tif"), p_fig4, width = 5.5, height = 6.3)
 
 # Autologistic regression
