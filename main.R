@@ -95,10 +95,13 @@ prepare_grid <- function(cell_size) {
         grid[[glue("gi_{col}")]] <- stats$gi
         grid[[glue("hotspot_{col}")]] <- stats$hotspot
         grid[[glue("autocov_{col}")]] <- stats$autocov
-        # Revision (R1, multiple comparisons): FDR hotspots, sensitivity check only
+        # Revision (R1, multiple comparisons): hotspot_* is the main definition
+        # (BH-FDR since 2026-12-02), hotspot_alt_* the alternative one used in
+        # the sensitivity check (uncorrected Gi* > 1.96); see HOTSPOT_MAIN in
+        # R/modeling.R
         grid[[glue("gi_q_{col}")]] <- stats$gi_q
-        grid[[glue("hotspot_fdr_{col}")]] <- stats$hotspot_fdr
-        grid[[glue("autocov_fdr_{col}")]] <- stats$autocov_fdr
+        grid[[glue("hotspot_alt_{col}")]] <- stats$hotspot_alt
+        grid[[glue("autocov_alt_{col}")]] <- stats$autocov_alt
     }
     return(grid)
 }
@@ -225,18 +228,19 @@ save_figure(here("plots", "SI", "S1_Fig.tif"),
             width = 5.6, height = 8.7)
 
 # S4 Fig
-# Revision (R1, multiple comparisons): the same sweep with FDR-controlled
-# hotspots. Dark cells are hotspots under both definitions; light cells are
-# Gi* > 1.96 hotspots that drop out under BH-FDR (q < 0.05).
+# Revision (R1, multiple comparisons): the sweep under both hotspot
+# definitions. Dark cells are hotspots under both; light cells are hotspots
+# under only one (with FDR as main: uncorrected Gi* > 1.96 hotspots that do not
+# survive FDR control).
 
-fdr_sweep <- list()
+definition_sweep <- list()
 for (i in seq_along(GRID_AREAS)) {
     grid <- grids[[area_label(GRID_AREAS[i])]]
     for (j in seq_along(targets)) {
         col <- names(targets)[j]
-        fdr_sweep[[length(fdr_sweep) + 1]] <-
-            fdr_panel(grid, col, if (i == 1) sub(" (", "\n(", targets[[col]], fixed = TRUE) else NULL,
-                      base_size = 9, coords = FALSE) +
+        definition_sweep[[length(definition_sweep) + 1]] <-
+            definition_panel(grid, col, if (i == 1) sub(" (", "\n(", targets[[col]], fixed = TRUE) else NULL,
+                             base_size = 9, coords = FALSE) +
             labs(y = if (j == 1) area_pretty(GRID_AREAS[i]) else NULL) +
             theme(axis.title.y = element_text(size = 8, angle = 90),
                   plot.title = element_text(size = 7.5, hjust = 0.5, lineheight = 0.95))
@@ -244,27 +248,30 @@ for (i in seq_along(GRID_AREAS)) {
 }
 
 save_figure(here("plots", "SI", "S4_Fig.tif"),
-            wrap_plots(fdr_sweep, nrow = length(GRID_AREAS), byrow = TRUE),
+            wrap_plots(definition_sweep, nrow = length(GRID_AREAS), byrow = TRUE),
             width = 5.6, height = 8.7)
 
 # Revision: hotspot counts under both definitions, every setting
+# (n_hotspot = main definition, n_hotspot_alt = alternative; see HOTSPOT_MAIN)
 hotspot_counts <- do.call(rbind, lapply(GRID_AREAS, function(cell_size) {
     g <- st_drop_geometry(grids[[area_label(cell_size)]])
     do.call(rbind, lapply(names(targets), function(col) data.frame(
         area_km2 = cell_size, target = col,
         n_cells = sum(!is.na(g[[col]])),
         n_hotspot = sum(g[[glue("hotspot_{col}")]]),
-        n_hotspot_fdr = sum(g[[glue("hotspot_fdr_{col}")]])
+        n_hotspot_alt = sum(g[[glue("hotspot_alt_{col}")]])
     )))
 }))
+hotspot_counts$main_definition <- HOTSPOT_MAIN
 write.csv(hotspot_counts, here("out", "hotspot_counts.csv"), row.names = FALSE)
 
 ref_counts <- hotspot_counts[hotspot_counts$area_km2 == REFERENCE_AREA &
                              hotspot_counts$target == "n_family_poly", ]
-section("S4 Fig: FDR hotspots (sensitivity check)")
+section(glue("S4 Fig: hotspots under both definitions (main: {HOTSPOT_LABELS[[HOTSPOT_MAIN]]})"))
 kv(glue("Hotspots, genealogical polygons, {area_pretty(REFERENCE_AREA)}"),
-   glue("{ref_counts$n_hotspot} -> {ref_counts$n_hotspot_fdr}"), "Gi* > 1.96 -> BH-FDR")
-kv("Settings with no FDR hotspots", sum(hotspot_counts$n_hotspot_fdr == 0), "of 20")
+   glue("{ref_counts$n_hotspot} main, {ref_counts$n_hotspot_alt} alt."),
+   glue("{HOTSPOT_LABELS[[HOTSPOT_MAIN]]} / {HOTSPOT_LABELS[[HOTSPOT_ALT]]}"))
+kv("Settings with no main hotspots", sum(hotspot_counts$n_hotspot == 0), "of 20")
 
 # Farming age in hotspots vs. rest of the cells
 
@@ -480,7 +487,8 @@ save_figure(here("plots", "SI", "S3_Fig.tif"), p_homelands, width = 6.5, height 
 # with the expansion arrows and site letters drawn by hand
 # afterwards. It is now drawn here from this pipeline's hotspots, so it always
 # matches Figs 2-3. Checked (2026-12-01): the QGIS version used the same 33
-# hotspot cells and the same homeland coordinates.
+# hotspot cells and the same homeland coordinates. After the Glottography fix
+# of 2026-12-02 (R/load_data.R) there are 35 hotspot cells at this resolution.
 # The arrows are interpretive ("initial, approximate vectors of expansion", see
 # caption); they were digitised from the submitted figure (calibrated on the
 # homeland positions, error 1-2 km) into data/fig4_arrows.csv and can be
@@ -785,21 +793,23 @@ for (min_order in c(1, RIVER_MIN_ORDERS)) for (t in c("river_density", "farming_
        glue("GLMM CrI excl. 0: {sum(x$glmm_lower > 0 | x$glmm_upper < 0, na.rm = TRUE)} of {nrow(x)}"))
 }
 
-# FDR hotspots: sensitivity check
+# Alternative hotspot definition: sensitivity check
 #
 # Revision (R1, multiple comparisons): new section. Reruns the Wilcoxon
-# comparison, the autologistic model and the spatial GLMM with the FDR hotspot
-# set (and its own neighbour term), with the same Holm corrections.
-# Fits with fewer than MIN_FIT_CELLS FDR hotspots among dated cells are skipped.
+# comparison, the autologistic model and the spatial GLMM with the alternative
+# hotspot set (and its own neighbour term), with the same Holm corrections.
+# Since 2026-12-02 the main set is BH-FDR and the alternative is the
+# uncorrected Gi* > 1.96 set of the original submission (HOTSPOT_MAIN).
+# Fits with fewer than MIN_FIT_CELLS alternative hotspots among dated cells are skipped.
 
-section("Sensitivity check: FDR hotspots")
+section(glue("Sensitivity check: {HOTSPOT_LABELS[[HOTSPOT_ALT]]} hotspots"))
 
-fdr_rows <- list()
-fdr_coefs <- list()
+alt_rows <- list()
+alt_coefs <- list()
 for (cell_size in GRID_AREAS) {
     grid <- grids[[area_label(cell_size)]]
     for (col in names(targets)) {
-        hot_col <- glue("hotspot_fdr_{col}")
+        hot_col <- glue("hotspot_alt_{col}")
         dated <- dated_cells(grid, col, hot_col)
         wt <- wilcoxon_dates(dated, col)
         row <- data.frame(area_km2 = cell_size, target = col,
@@ -813,9 +823,9 @@ for (cell_size in GRID_AREAS) {
 
         if (sum(dated$hotspot) >= MIN_FIT_CELLS) {
             res <- fit_autologistic(grid, col, hotspot_col = hot_col,
-                                    autocov_col = glue("autocov_fdr_{col}"))
+                                    autocov_col = glue("autocov_alt_{col}"))
             co <- coef_rows(res, col, cell_size)
-            fdr_coefs[[length(fdr_coefs) + 1]] <- co
+            alt_coefs[[length(alt_coefs) + 1]] <- co
             row$estimator <- res$estimator
             row$farming_beta <- co$estimate[co$term == "farming_age"]
             row$farming_p <- co$p_value[co$term == "farming_age"]
@@ -828,32 +838,32 @@ for (cell_size in GRID_AREAS) {
                 row$glmm_warning <- length(g$warnings) > 0
             }
         }
-        fdr_rows[[length(fdr_rows) + 1]] <- row
+        alt_rows[[length(alt_rows) + 1]] <- row
     }
 }
-fdr_table <- do.call(rbind, fdr_rows)
-fdr_table$wilcoxon_p_holm <- holm_across_settings(fdr_table, p_col = "wilcoxon_p", group_cols = character())
-fdr_table$farming_p_holm <- holm_across_settings(fdr_table, p_col = "farming_p", group_cols = character())
-fdr_coefs <- do.call(rbind, fdr_coefs)
-fdr_coefs$p_holm_settings <- holm_across_settings(fdr_coefs)
-fdr_coefs$p_bonferroni_settings <- bonferroni_across_settings(fdr_coefs)
-write.csv(fdr_table, here("out", "fdr_sensitivity.csv"), row.names = FALSE)
-write.csv(fdr_coefs, here("out", "fdr_autologistic_coefficients.csv"), row.names = FALSE)
+alt_table <- do.call(rbind, alt_rows)
+alt_table$wilcoxon_p_holm <- holm_across_settings(alt_table, p_col = "wilcoxon_p", group_cols = character())
+alt_table$farming_p_holm <- holm_across_settings(alt_table, p_col = "farming_p", group_cols = character())
+alt_coefs <- do.call(rbind, alt_coefs)
+alt_coefs$p_holm_settings <- holm_across_settings(alt_coefs)
+alt_coefs$p_bonferroni_settings <- bonferroni_across_settings(alt_coefs)
+write.csv(alt_table, here("out", "hotspot_definition_sensitivity.csv"), row.names = FALSE)
+write.csv(alt_coefs, here("out", "alt_hotspots_autologistic_coefficients.csv"), row.names = FALSE)
 
-fdr_ref <- fdr_table[fdr_table$area_km2 == REFERENCE_AREA & fdr_table$target == "n_family_poly", ]
-kv("Older median in FDR hotspots",
-   glue("{sum(fdr_table$median_age_hotspot > fdr_table$median_age_rest, na.rm = TRUE)}/{sum(!is.na(fdr_table$median_age_hotspot))}"))
-kv("Wilcoxon, Holm p < 0.05", sum(fdr_table$wilcoxon_p_holm < 0.05, na.rm = TRUE))
+alt_ref <- alt_table[alt_table$area_km2 == REFERENCE_AREA & alt_table$target == "n_family_poly", ]
+kv("Older median in alternative hotspots",
+   glue("{sum(alt_table$median_age_hotspot > alt_table$median_age_rest, na.rm = TRUE)}/{sum(!is.na(alt_table$median_age_hotspot))}"))
+kv("Wilcoxon, Holm p < 0.05", sum(alt_table$wilcoxon_p_holm < 0.05, na.rm = TRUE))
 for (t in c(COVARIATES, "autocov")) {
-    x <- fdr_coefs[fdr_coefs$term == t, ]
+    x <- alt_coefs[alt_coefs$term == t, ]
     kv(glue("Holm p < 0.05: {TERM_LABELS[[t]]}"), sum(x$p_holm_settings < 0.05),
        glue("of {nrow(x)} autologistic fits"))
 }
 kv("GLMM farming intervals excluding zero",
-   sum(fdr_table$glmm_lower > 0 | fdr_table$glmm_upper < 0, na.rm = TRUE))
+   sum(alt_table$glmm_lower > 0 | alt_table$glmm_upper < 0, na.rm = TRUE))
 kv(glue("Reference: GLMM farming age"),
-   glue("{format_num(fdr_ref$glmm_mean)} [{format_num(fdr_ref$glmm_lower)}, {format_num(fdr_ref$glmm_upper)}]"),
-   glue("P(b > 0) = {format_num(fdr_ref$glmm_p_positive)}"))
+   glue("{format_num(alt_ref$glmm_mean)} [{format_num(alt_ref$glmm_lower)}, {format_num(alt_ref$glmm_upper)}]"),
+   glue("P(b > 0) = {format_num(alt_ref$glmm_p_positive)}"))
 
 # Tables 1 and 2: unified results tables
 #
@@ -897,11 +907,13 @@ TABLE_NOTES <- list(
         "Entries: standardised coefficient (Holm-adjusted p). Holm correction per term",
         "across the 20 settings (5 cell areas x 2 richness measures x 2 datasets).",
         "Covariates standardised within each fit; the neighbour term is the share of",
-        "neighbouring cells that are hotspots. * Firth bias-reduced fit (separation under ML)."),
+        "neighbouring cells that are hotspots. * Firth bias-reduced fit (separation under ML).",
+        glue("Hotspots: {HOTSPOT_LABELS[[HOTSPOT_MAIN]]} (Getis-Ord Gi*).")),
     glmm = c(
         "Entries: posterior mean [95% credible interval], standardised covariates.",
         "Bernoulli GLMM with a Matern spatial random field (INLA, SPDE).",
-        "* INLA returned an R warning for this fit (see S1 Text).")
+        "* INLA returned an R warning for this fit (see S1 Text).",
+        glue("Hotspots: {HOTSPOT_LABELS[[HOTSPOT_MAIN]]} (Getis-Ord Gi*)."))
 )
 
 make_table <- function(cells, counts, dataset, terms, title, notes) {
@@ -983,33 +995,34 @@ write_pdf(c("S5 Table. Logistic GWR (adaptive bisquare kernel, AICc bandwidth)",
             text_table(gwr_si, align = c("l", "l", rep("r", 8)))),
           here("out", "S5_Table.pdf"))
 
-# S6 Table: FDR sensitivity (revision)
+# S6 Table: hotspot-definition sensitivity (revision)
 
-fdr_si <- data.frame(
-    `Cell area` = area_pretty(fdr_table$area_km2),
-    `Richness measure` = unlist(targets[fdr_table$target]),
-    `Hot (main/FDR)` = glue("{hotspot_counts$n_hotspot}/{hotspot_counts$n_hotspot_fdr}")[
-        match(paste(fdr_table$area_km2, fdr_table$target),
+alt_si <- data.frame(
+    `Cell area` = area_pretty(alt_table$area_km2),
+    `Richness measure` = unlist(targets[alt_table$target]),
+    `Hot (main/alt.)` = glue("{hotspot_counts$n_hotspot}/{hotspot_counts$n_hotspot_alt}")[
+        match(paste(alt_table$area_km2, alt_table$target),
               paste(hotspot_counts$area_km2, hotspot_counts$target))],
-    `Median hot` = ifelse(is.na(fdr_table$median_age_hotspot), "-", round(fdr_table$median_age_hotspot)),
-    `Median rest` = ifelse(is.na(fdr_table$median_age_rest), "-", round(fdr_table$median_age_rest)),
-    `Wilcoxon (Holm)` = ifelse(is.na(fdr_table$wilcoxon_p_holm), "-", format_p(fdr_table$wilcoxon_p_holm)),
-    `Auto. age (Holm)` = ifelse(is.na(fdr_table$farming_beta), "-",
-                                paste0(format_num(fdr_table$farming_beta), " (",
-                                       format_p(fdr_table$farming_p_holm), ")",
-                                       ifelse(fdr_table$estimator == "Firth", "*", ""))),
-    `GLMM age` = ifelse(is.na(fdr_table$glmm_mean), "-",
-                        paste0(format_num(fdr_table$glmm_mean), " [", format_num(fdr_table$glmm_lower),
-                               ", ", format_num(fdr_table$glmm_upper), "]",
-                               ifelse(fdr_table$glmm_warning %in% TRUE, "+", ""))),
+    `Median hot` = ifelse(is.na(alt_table$median_age_hotspot), "-", round(alt_table$median_age_hotspot)),
+    `Median rest` = ifelse(is.na(alt_table$median_age_rest), "-", round(alt_table$median_age_rest)),
+    `Wilcoxon (Holm)` = ifelse(is.na(alt_table$wilcoxon_p_holm), "-", format_p(alt_table$wilcoxon_p_holm)),
+    `Auto. age (Holm)` = ifelse(is.na(alt_table$farming_beta), "-",
+                                paste0(format_num(alt_table$farming_beta), " (",
+                                       format_p(alt_table$farming_p_holm), ")",
+                                       ifelse(alt_table$estimator == "Firth", "*", ""))),
+    `GLMM age` = ifelse(is.na(alt_table$glmm_mean), "-",
+                        paste0(format_num(alt_table$glmm_mean), " [", format_num(alt_table$glmm_lower),
+                               ", ", format_num(alt_table$glmm_upper), "]",
+                               ifelse(alt_table$glmm_warning %in% TRUE, "+", ""))),
     check.names = FALSE
 )
-write_pdf(c("S6 Table. Sensitivity check: hotspots defined by Benjamini-Hochberg FDR (q < 0.05)",
-            "on one-sided Gi* p-values, within each grid. Wilcoxon and autologistic p-values",
+write_pdf(c(glue("S6 Table. Sensitivity check: results with {HOTSPOT_LABELS[[HOTSPOT_ALT]]} hotspots"),
+            glue("instead of the main {HOTSPOT_LABELS[[HOTSPOT_MAIN]]} hotspots (BH-FDR: Benjamini-Hochberg"),
+            "on one-sided Gi* p-values, within each grid). Wilcoxon and autologistic p-values",
             "Holm-corrected across the 20 settings. Auto. age: standardised coefficient",
             "(* Firth fit). GLMM age: posterior mean [95% CrI] (+ INLA warning).",
             "Hot: hotspot cells among all cells; medians and models use dated cells only.", "",
-            text_table(fdr_si, align = c("l", "l", rep("r", 6)))),
+            text_table(alt_si, align = c("l", "l", rep("r", 6)))),
           here("out", "S6_Table.pdf"))
 
 # S7 Table: drainage density channel definition (revision)

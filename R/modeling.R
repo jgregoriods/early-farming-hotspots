@@ -1,7 +1,8 @@
 # Hotspots, farming age comparison and autologistic regression.
 #
 # Revision notes (PONE-D-26-45574, Reviewer 1), changes in this file:
-#   - hotspot_stats() also returns an FDR-controlled hotspot set (sensitivity check).
+#   - hotspot_stats() returns two hotspot sets: the main one (BH-FDR, since
+#     2026-12-02) and an alternative one for the sensitivity check (uncorrected).
 #   - The plain (non-spatial) logistic model is no longer reported. A non-spatial
 #     fit is still made, but only to test its residuals for spatial
 #     autocorrelation (Moran's I), which justifies the spatial models.
@@ -11,16 +12,26 @@
 #     bias-reduced logistic regression (brglm2).
 #   - Holm corrections: across the 20 settings per term, and within each model.
 
-# Significance threshold for Gi* z-scores.
-# Revision: this uncorrected threshold still DEFINES the main hotspot set. It is
-# the binary outcome of the regressions, not a per-cell inference, so it is not
-# corrected for multiple testing. Inference is done in the models, which are
-# corrected (see holm_* below). An FDR-controlled hotspot set is a sensitivity check.
-GI_THRESHOLD <- 1.96
-
-# Revision: false discovery rate for the sensitivity hotspots (Benjamini-Hochberg
-# on the one-sided Gi* p-values, within each grid and richness measure).
-FDR_Q <- 0.05
+# Hotspot definitions
+#
+# Revision (R1, multiple comparisons; decided 2026-12-02): the MAIN hotspot set
+# is now FDR-controlled. Flagging every cell with Gi* > 1.96 is itself ~100-700
+# uncorrected tests per grid (86-704 cells), the kind of multiple testing the editor asked us
+# to correct. Main hotspots are therefore the cells whose one-sided Gi*
+# p-value survives Benjamini-Hochberg FDR control (q < FDR_Q) within each grid
+# and richness measure. The uncorrected Gi* > 1.96 set (the definition of the
+# original submission) is kept as the ALTERNATIVE set, for the sensitivity
+# check (S4 Fig, S6 Table).
+# For q < 0.05 the FDR set is always a subset of the uncorrected set.
+#
+# Column roles, set here once so that every figure and table follows:
+#   hotspot / autocov         main definition       (HOTSPOT_MAIN)
+#   hotspot_alt / autocov_alt alternative definition (the other one)
+HOTSPOT_MAIN <- "fdr"            # "fdr" or "uncorrected"
+GI_THRESHOLD <- 1.96             # uncorrected definition: Gi* z > 1.96
+FDR_Q <- 0.05                    # FDR definition: BH q-value < 0.05
+HOTSPOT_LABELS <- c(fdr = "BH-FDR (q < 0.05)", uncorrected = "uncorrected Gi* > 1.96")
+HOTSPOT_ALT <- setdiff(names(HOTSPOT_LABELS), HOTSPOT_MAIN)
 
 hotspot_stats <- function(grid, richness_col) {
     analysis <- !is.na(grid[[richness_col]])
@@ -30,25 +41,28 @@ hotspot_stats <- function(grid, richness_col) {
 
     gi <- rep(NA_real_, nrow(grid))
     gi[analysis] <- as.numeric(localG(grid[[richness_col]][analysis], listw_gi, zero.policy = TRUE))
-    hotspot <- !is.na(gi) & gi > GI_THRESHOLD
 
-    # Neighbour term for the autologistic model: share of a cell's neighbours that are hotspots
+    # One-sided p-value of each Gi* z-score (only high values count as
+    # hotspots), BH-adjusted within this grid
+    gi_q <- rep(NA_real_, nrow(grid))
+    gi_q[analysis] <- p.adjust(pnorm(gi[analysis], lower.tail = FALSE), method = "BH")
+
+    sets <- list(uncorrected = !is.na(gi) & gi > GI_THRESHOLD,
+                 fdr = !is.na(gi_q) & gi_q < FDR_Q)
+
+    # Neighbour term for the autologistic model: share of a cell's neighbours
+    # that are hotspots (computed for each definition)
     neighbour_share <- function(hot) {
         out <- rep(NA_real_, nrow(grid))
         out[analysis] <- lag.listw(listw_nb, as.numeric(hot[analysis]), zero.policy = TRUE)
         out
     }
 
-    # Revision (sensitivity check): one-sided p-value of each Gi* z-score (only
-    # high values count as hotspots), BH-adjusted within this grid. Cells with
-    # q < FDR_Q form the FDR hotspot set, with its own neighbour term.
-    gi_q <- rep(NA_real_, nrow(grid))
-    gi_q[analysis] <- p.adjust(pnorm(gi[analysis], lower.tail = FALSE), method = "BH")
-    hotspot_fdr <- !is.na(gi_q) & gi_q < FDR_Q
-
-    return(data.frame(gi = gi, hotspot = hotspot, autocov = neighbour_share(hotspot),
-                      gi_q = gi_q, hotspot_fdr = hotspot_fdr,
-                      autocov_fdr = neighbour_share(hotspot_fdr)))
+    return(data.frame(gi = gi, gi_q = gi_q,
+                      hotspot = sets[[HOTSPOT_MAIN]],
+                      autocov = neighbour_share(sets[[HOTSPOT_MAIN]]),
+                      hotspot_alt = sets[[HOTSPOT_ALT]],
+                      autocov_alt = neighbour_share(sets[[HOTSPOT_ALT]])))
 }
 
 dated_cells <- function(grid, richness_col, hotspot_col) {
@@ -124,7 +138,7 @@ SEPARATION_WARNINGS <- "fitted probabilities numerically 0 or 1|algorithm did no
 
 # Replaces fit_pair(). Changes from fit_pair():
 #   - hotspot_col / autocov_col are arguments, so the same function fits the main
-#     (Gi* > 1.96) and FDR hotspot sets.
+#     and alternative hotspot sets.
 #   - the plain model is fitted only for the Moran's I diagnostic, not reported.
 #   - covariates are standardised (mean 0, SD 1 over the cells in the fit). The
 #     neighbour term (a proportion, 0-1) is left on its natural scale.

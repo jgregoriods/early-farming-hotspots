@@ -31,7 +31,7 @@ Writes:
 | Output | Contents |
 |---|---|
 | `plots/Fig1.tif` … `Fig4.tif` | Main figures (Fig 4 arrows: `data/fig4_arrows.csv`) |
-| `plots/SI/S1_Fig.tif` … `S4_Fig.tif` | Supporting figures (S4: hotspot sweep under FDR control) |
+| `plots/SI/S1_Fig.tif` … `S4_Fig.tif` | Supporting figures (S4: hotspot sweep under both hotspot definitions) |
 | `out/table_1.txt`, `.csv` | Table 1: autologistic regression, polygons, all cell areas (Holm-adjusted p) |
 | `out/table_2.txt`, `.csv` | Table 2: spatial GLMM (INLA SPDE), polygons, all cell areas |
 | `out/S1_Text.pdf` | S1 Text: every fit in full (autologistic with Holm p, spatial GLMM), all 20 settings |
@@ -40,15 +40,17 @@ Writes:
 | `out/S3_Table.pdf` | S3 Table: Tables 1 and 2 for the points dataset (cross-check) |
 | `out/S4_Table.pdf` | S4 Table: spatial GLMM sensitivity to priors, mesh and approximation |
 | `out/S5_Table.pdf` | S5 Table: logistic GWR summary (exploratory) |
-| `out/S6_Table.pdf` | S6 Table: sensitivity check with FDR-controlled Gi* hotspots |
+| `out/S6_Table.pdf` | S6 Table: sensitivity check with uncorrected Gi* > 1.96 hotspots |
 | `out/S7_Table.pdf` | S7 Table: drainage density under three channel definitions (all channels, Strahler order ≥ 2, ≥ 3) |
 | `out/*.csv` | Source coverage and agreement, richness correlations, hotspot counts, and the full coefficient tables behind every table above |
 
 ## Statistical choices
 
-- **Hotspots** are cells with Gi* z > 1.96. The threshold defines the binary
-  outcome and is not corrected for multiple testing; a Benjamini–Hochberg FDR
-  version (q < 0.05) is run as a sensitivity check (S4 Fig, S6 Table).
+- **Hotspots** are cells whose one-sided Getis-Ord Gi* p-value survives
+  Benjamini–Hochberg FDR control (q < 0.05) within each grid. The uncorrected
+  Gi* > 1.96 definition of the original submission is run as a sensitivity
+  check (S4 Fig, S6 Table). `HOTSPOT_MAIN` in `R/modeling.R` switches which
+  definition is the main one.
 - **Multiple testing:** p-values are Holm-adjusted per term across the 20
   settings (5 cell areas × 2 richness measures × 2 datasets).
 - **Models:** autologistic regression and a Bernoulli GLMM with a Matérn
