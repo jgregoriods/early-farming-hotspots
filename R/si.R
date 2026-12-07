@@ -18,9 +18,8 @@ format_num <- function(x, digits = 2) formatC(x, format = "f", digits = digits)
 # Revision changes:
 #   - the plain logistic model's coefficients are gone. Only its residual
 #     Moran's I is shown, as the diagnostic that motivates the spatial models;
-#   - estimator (ML or Firth) and Holm-adjusted p-values are shown;
-#   - the spatial GLMM for the same setting is shown below the autologistic fit.
-fit_block <- function(res, area, label, holm = NULL, glmm = NULL) {
+#   - estimator (ML or Firth) and Holm-adjusted p-values are shown.
+fit_block <- function(res, area, label, holm = NULL) {
     holm_lines <- if (!is.null(holm)) {
         c("", "Holm-adjusted p-values", "",
           text_table(data.frame(
@@ -29,19 +28,6 @@ fit_block <- function(res, area, label, holm = NULL, glmm = NULL) {
               `Holm, across 20 settings` = format_p(holm$p_holm_settings),
               `Holm, within model` = format_p(holm$p_holm_model),
               check.names = FALSE), align = c("l", "r", "r", "r")))
-    }
-    glmm_lines <- if (!is.null(glmm) && !is.null(glmm$rows)) {
-        r <- glmm$rows
-        c("", "Spatial GLMM (INLA SPDE, standardised covariates)", "",
-          text_table(data.frame(
-              Term = r$term,
-              Mean = format_num(r$mean), SD = format_num(r$sd),
-              `2.5%` = format_num(r$lower), `97.5%` = format_num(r$upper),
-              `P(b > 0)` = format_num(r$p_positive),
-              check.names = FALSE), align = c("l", rep("r", 5))),
-          "",
-          glue("Spatial field: range {round(r$range_km[1])} km, sigma {format_num(r$sigma[1])} (posterior medians)"),
-          if (length(glmm$warnings)) paste("INLA:", glmm$warnings))
     }
     c(strrep("-", REPORT_WIDTH),
       glue("{area}  |  {label}"),
@@ -56,7 +42,6 @@ fit_block <- function(res, area, label, holm = NULL, glmm = NULL) {
       holm_lines,
       "", "Moran's I on the residuals", "",
       capture.output(res$moran_auto),
-      glmm_lines,
       "", "")
 }
 

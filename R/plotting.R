@@ -68,30 +68,7 @@ hotspot_panel <- function(grid, richness_col, title = NULL, base_size = 11, coor
         map_theme(base_size, coords)
 }
 
-# Revision (R1, multiple comparisons): hotspot-definition sweep map (S4 Fig).
-# Dark cells are hotspots under both definitions (main and alternative, see
-# HOTSPOT_MAIN in R/modeling.R); light cells are hotspots under only one of
-# them. With the FDR set as main, the light cells are the uncorrected
-# Gi* > 1.96 hotspots that do not survive FDR control (the FDR set is a subset
-# of the uncorrected one for q < 0.05).
-HOTSPOT_LIGHT_FILL <- "#E2A8A4"   # lighter shade of HOTSPOT_FILL (also Fig 4)
-
-definition_panel <- function(grid, richness_col, title = NULL, base_size = 11, coords = TRUE) {
-    main <- grid[[glue("hotspot_{richness_col}")]]
-    alt <- grid[[glue("hotspot_alt_{richness_col}")]]
-    ggplot() +
-        land_base() +
-        geom_sf(data = grid, fill = NODATA_FILL, color = CELL_BORDER, linewidth = CELL_BORDER_WIDTH) +
-        geom_sf(data = grid[!is.na(grid[[richness_col]]), ], fill = COLD_FILL,
-                color = CELL_BORDER, linewidth = CELL_BORDER_WIDTH) +
-        geom_sf(data = grid[xor(main, alt), ], fill = HOTSPOT_LIGHT_FILL,
-                color = CELL_BORDER, linewidth = CELL_BORDER_WIDTH) +
-        geom_sf(data = grid[main & alt, ], fill = HOTSPOT_FILL,
-                color = CELL_BORDER, linewidth = CELL_BORDER_WIDTH) +
-        coastline() +
-        labs(title = title) +
-        map_theme(base_size, coords)
-}
+HOTSPOT_LIGHT_FILL <- "#E2A8A4"   # lighter shade of HOTSPOT_FILL (Fig 4)
 
 # Language families (Figure 1)
 
