@@ -46,24 +46,6 @@ wilcoxon_dates <- function(dated, richness_col) {
     ))
 }
 
-# Same comparison against Moran spectral randomizations of farming age,
-# which keep its spatial autocorrelation (Wagner & Dray 2015)
-N_MSR <- 999
-suppressMessages(requireNamespace("adespatial"))
-
-msr_dates <- function(grid, richness_col, hotspot_col) {
-    d <- grid[!is.na(grid[[richness_col]]) & !is.na(grid$farming_age), ]
-    hot <- as.logical(d[[hotspot_col]])
-    xy <- st_coordinates(st_centroid(st_geometry(d)))
-    nb1 <- suppressWarnings(knn2nb(knearneigh(xy, 1)))
-    band <- max(unlist(nbdists(nb1, xy)))
-    lw <- nb2listw(suppressWarnings(dnearneigh(xy, 0, band * 1.0001)), style = "B")
-    stat <- function(v) mean(rank(v)[hot]) - mean(rank(v)[!hot])
-    x <- rank(d$farming_age)
-    null <- apply(adespatial::msr(x, lw, nrepet = N_MSR, method = "pair", simplify = TRUE), 2, stat)
-    (sum(abs(null) >= abs(stat(x))) + 1) / (N_MSR + 1)
-}
-
 # Autologistic regression
 
 ENV_VARS <- c("npp", "bio_15", "tri", "river_density")
@@ -151,18 +133,15 @@ fit_autologistic <- function(grid, richness_col,
     ))
 }
 
-# Adjust p-values across the 20 settings, per term
-adjust_across_settings <- function(df, p_col = "p_value", group_cols = "term",
-                                   exclude_terms = "(Intercept)", method = "holm") {
+# Holm across the 20 settings, per term
+holm_across_settings <- function(df, p_col = "p_value", group_cols = "term",
+                                 exclude_terms = "(Intercept)") {
     out <- rep(NA_real_, nrow(df))
     use <- if ("term" %in% names(df)) !df$term %in% exclude_terms else rep(TRUE, nrow(df))
     groups <- if (length(group_cols)) interaction(df[group_cols], drop = TRUE) else factor(rep(1, nrow(df)))
     for (g in levels(groups)) {
         i <- which(use & groups == g)
-        out[i] <- p.adjust(df[[p_col]][i], method = method)
+        out[i] <- p.adjust(df[[p_col]][i], method = "holm")
     }
     out
 }
-
-holm_across_settings <- function(...) adjust_across_settings(..., method = "holm")
-bonferroni_across_settings <- function(...) adjust_across_settings(..., method = "bonferroni")
