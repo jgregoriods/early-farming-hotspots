@@ -13,8 +13,7 @@ HOTSPOT_FILL <- "#B5433E"
 MD_FILL <- "white"
 REST_FILL <- "grey65"
 
-# PLOS figure rules: text in Arial, 8-12 pt. On machines without Arial,
-# fontconfig substitutes the metric-compatible Liberation Sans.
+# PLOS: Arial, 8-12 pt
 FONT_FAMILY <- "Arial"
 MIN_TEXT_PT <- 8
 

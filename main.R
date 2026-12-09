@@ -38,7 +38,7 @@ dir.create(here("out"), showWarnings = FALSE)
 dir.create(here("plots"), showWarnings = FALSE)
 dir.create(here("plots", "SI"), showWarnings = FALSE)
 
-# Radiocarbon dates for the transition to plant cultivation
+# Dates from Souza et al. 2025
 
 farming_dates <- load_farming_dates()
 
@@ -49,9 +49,7 @@ kv("Isolates", sum(glottolog$isolate))
 kv("Glottography range polygons", nrow(glottography))
 kv("Farming transition dates", nrow(farming_dates))
 
-# Richness measures: polygons (primary dataset) first, points (cross-check)
-# after. This order drives the panels of Fig 2, S1 Fig and S2 Fig, and the rows of S1 Table
-# and S1 Text.
+# Polygons (primary) first, then points
 targets <- list(
     n_family_poly = "Genealogical (polygons)",
     n_language_poly = "Language (polygons)",
@@ -77,7 +75,7 @@ kv("Points inside their own polygon", glue("{agreement$n_within[1]}/{agreement$n
 kv("Points inside a same-family polygon", glue("{agreement$n_within[2]}/{agreement$n_matched[2]}"),
    glue("{agreement$pct_within[2]}%, rest mean {agreement$mean_dist_km[2]} km"))
 
-# Grids at all cell areas, with richness, cultivation antiquity and hotspots
+# Precalculate grids for all resolutions
 
 prepare_grid <- function(cell_size) {
     grid <- get_grid(cell_size)
@@ -94,7 +92,6 @@ prepare_grid <- function(cell_size) {
         grid[[glue("gi_{col}")]] <- stats$gi
         grid[[glue("hotspot_{col}")]] <- stats$hotspot
         grid[[glue("autocov_{col}")]] <- stats$autocov
-        # BH-adjusted Gi* p-value (q); hotspots are cells with q < FDR_Q
         grid[[glue("gi_q_{col}")]] <- stats$gi_q
     }
     return(grid)
@@ -221,7 +218,7 @@ save_figure(here("plots", "SI", "S1_Fig.tif"),
             wrap_plots(sweep, nrow = length(GRID_AREAS), byrow = TRUE),
             width = 5.6, height = 8.7)
 
-# Hotspot counts, every setting
+# Hotspot counts
 hotspot_counts <- do.call(rbind, lapply(GRID_AREAS, function(cell_size) {
     g <- st_drop_geometry(grids[[area_label(cell_size)]])
     do.call(rbind, lapply(names(targets), function(col) data.frame(
@@ -239,11 +236,11 @@ kv(glue("Genealogical polygons, {area_pretty(REFERENCE_AREA)}"), ref_counts$n_ho
    glue("of {ref_counts$n_cells} cells"))
 kv("Settings with no hotspots", sum(hotspot_counts$n_hotspot == 0), "of 20")
 
-# Cultivation antiquity in hotspots vs. the other dated cells
+# Farming age in hotspots vs. rest of the cells
 
 dates_rows <- list()
 raw_rows <- list()
-set.seed(42)   # Moran spectral randomization
+set.seed(42)   # for msr_dates()
 
 for (cell_size in GRID_AREAS) {
     grid <- grids[[area_label(cell_size)]]
@@ -336,7 +333,7 @@ write_pdf(s1_table, here("out", "S1_Table.pdf"))
 item("out/S1_Table.pdf")
 
 # Figure 3
-# Genealogical hotspots and dates for the transition to plant cultivation
+# Genealogical hotspots and farming transition ages
 
 p_richness <- ggplot() +
     land_base() +
@@ -379,8 +376,7 @@ p_overlay <- ggplot() +
     map_theme()
 
 section("Figure 3: hotspots and farming dates")
-# Thresholds and counts of the dates shown (all dates in data/c14dates.csv);
-# a cell's cultivation antiquity is its oldest date (farming_age_by_cell)
+# Dates shown in the map
 dated <- !is.na(farming_dates$AgeCalBP)
 kv("Farming transition dates", sum(dated),
    glue("{round(min(farming_dates$AgeCalBP[dated]))}-{round(max(farming_dates$AgeCalBP[dated]))} cal BP"))
@@ -460,11 +456,7 @@ save_figure(here("plots", "SI", "S3_Fig.tif"), p_homelands, width = 6.5, height 
 
 # Figure 4
 # Family homelands, hotspots and early plant cultivation
-#
-# Drawn from this pipeline's hotspots (genealogical, polygons, reference cell
-# area), so it always matches Figs 2-3. The arrows are interpretive ("initial,
-# approximate vectors of expansion", see caption) and are read from
-# data/fig4_arrows.csv. Two TUP arrows mark the later Tupi-Guarani branching.
+# Arrows from data/fig4_arrows.csv
 
 fig4_arrows <- read.csv(here("data", "fig4_arrows.csv"))
 to_grid_crs <- function(lon, lat)
@@ -475,7 +467,7 @@ arrow_to <- to_grid_crs(fig4_arrows$to_lon, fig4_arrows$to_lat)
 fig4_arrows[c("x0", "y0")] <- arrow_from
 fig4_arrows[c("x1", "y1")] <- arrow_to
 
-# Homeland labels, placed as in the submitted figure (offsets in km)
+# Homeland labels (offsets in km)
 FIG4_LABEL_NUDGE <- data.frame(
     abbrev = c("CAR", "TUC", "ARW", "PAN", "QUE", "TUP", "NMJ"),
     dx = c(230, 50, 250, -240, 220, 230, 230),
@@ -484,16 +476,16 @@ fig4_homelands <- published
 fig4_homelands[c("x", "y")] <- st_coordinates(fig4_homelands)
 fig4_homelands <- merge(fig4_homelands, FIG4_LABEL_NUDGE)
 
-# Key sites named in the caption: a) Pena Roja, b) Las Vegas, c) Isla Manechi
+# Sites named in the caption
 FIG4_SITES <- data.frame(
     letter = c("a", "b", "c"),
     site = c("Pe\u00f1a Roja", "Las Vegas (Sites M5A4-67 and OGSE-80)", "Isla Manechi"),
     dx = c(0, -110, 90), dy = c(160, 140, 150))
 site_rows <- oldest_dates[match(FIG4_SITES$site, oldest_dates$Site), ]
-stopifnot(!anyNA(site_rows$Site))   # the three sites must be among the >= 8,000 cal BP dates
+stopifnot(!anyNA(site_rows$Site))
 FIG4_SITES[c("x", "y")] <- st_coordinates(site_rows)
 
-# Map frame of the submitted figure (lon -83.6 to -33.2, lat -33.5 to 14.8)
+# Map frame
 FIG4_XLIM <- c(-8069829, -3199530)
 FIG4_YLIM <- c(-4038413, 1869535)
 
@@ -508,8 +500,7 @@ p_fig4 <- ggplot() +
     geom_sf(data = oldest_dates, aes(shape = "Early plant cultivation"),
             size = 2.2, fill = "white", color = "black", stroke = 0.45) +
     geom_sf(data = fig4_homelands, shape = 15, size = 2.6, color = "black") +
-    # Labels at fixed positions (force = 0: ggrepel used only for the white
-    # halo, as in S3 Fig, so labels stay readable over coastlines and arrows)
+    # force = 0: ggrepel only for the halo
     ggrepel::geom_text_repel(data = fig4_homelands, family = FONT_FAMILY,
                              aes(x = x + dx * 1000, y = y + dy * 1000, label = abbrev),
                              size = 3, color = "grey20", bg.color = "white", bg.r = 0.15,
@@ -534,9 +525,6 @@ kv("Early cultivation dates shown", nrow(oldest_dates), ">= 8,000 cal BP")
 save_figure(here("plots", "Fig4.tif"), p_fig4, width = 5.5, height = 6.3)
 
 # Autologistic regression
-#
-# Only the autologistic model is reported. The residual Moran's I of a
-# non-spatial fit with the same covariates is kept as the justification for it.
 
 section("Autologistic regression")
 
@@ -561,8 +549,7 @@ for (cell_size in GRID_AREAS) {
     }
 }
 
-# One coefficient table for all 20 fits, with p-values adjusted across the
-# settings (Holm in the tables; Bonferroni in the CSV only)
+# Coefficients of all 20 fits
 autologistic_coefs <- do.call(rbind, lapply(fits, function(f)
     coef_rows(f$res, f$target, f$cell_size)))
 rownames(autologistic_coefs) <- NULL
@@ -584,14 +571,8 @@ kv("Non-spatial residual Moran's I",
    glue("p < 0.05 in {sum(moran_ns$moran_nonspatial_p < 0.05)} of 20"))
 kv("Autologistic residual Moran's I", glue("min p = {r2(min(moran_ns$moran_p))}"))
 
-# Drainage density: definition check and channel-threshold sensitivity
-#
-#   (a) The divisor is the cell's LAND area, which varies for coastal cells.
-#       Here we report how many cells are partly sea, and how well land-area
-#       density correlates with length / full cell area (= density x land share).
-#   (b) Channels are MERIT Hydro-Vector, constant drainage-density network. As
-#       a sensitivity check, the autologistic models are refitted with density
-#       computed from channels of Strahler order >= 2 and >= 3 only (all 20 settings).
+# Drainage density: land vs. full cell area, and refits with
+# channels of Strahler order >= 2 and >= 3
 
 section("Drainage density")
 
@@ -612,8 +593,6 @@ for (k in seq_len(nrow(drainage_check))) {
             "r(all, order>=2) = {r2(d$cor_all_vs_order2)}, r(all, order>=3) = {r2(d$cor_all_vs_order3)}"))
 }
 
-# Refit with the alternative channel definitions. The grid copy gets the
-# alternative density in the river_density column, so the model code is unchanged.
 drainage_rows <- list()
 for (min_order in c(1, RIVER_MIN_ORDERS)) {
     for (cell_size in GRID_AREAS) {
@@ -622,7 +601,7 @@ for (min_order in c(1, RIVER_MIN_ORDERS)) {
         for (col in names(targets)) {
             co <- if (min_order == 1) {
                 autologistic_coefs[autologistic_coefs$area_km2 == cell_size &
-                                   autologistic_coefs$target == col, ]   # main fits, reuse
+                                   autologistic_coefs$target == col, ]   # main fits
             } else coef_rows(fit_autologistic(grid, col), col, cell_size)
             for (t in c("river_density", "farming_age")) {
                 drainage_rows[[length(drainage_rows) + 1]] <- data.frame(
@@ -634,7 +613,7 @@ for (min_order in c(1, RIVER_MIN_ORDERS)) {
     }
 }
 drainage_sens <- do.call(rbind, drainage_rows)
-# Holm across the 20 settings, per term and channel definition
+# Holm per term and channel definition
 drainage_sens$p_holm_settings <- holm_across_settings(drainage_sens, group_cols = c("term", "min_order"))
 write.csv(drainage_sens, here("out", "drainage_density_sensitivity.csv"), row.names = FALSE)
 
@@ -644,13 +623,7 @@ for (min_order in c(1, RIVER_MIN_ORDERS)) for (t in c("river_density", "farming_
        glue("{sum(x$p_holm_settings < 0.05)} Holm"), glue("of {nrow(x)} settings"))
 }
 
-# Table 1 and S3 Table: results tables
-#
-# Rows = covariates grouped by richness measure, columns = the five cell areas.
-#   Table 1: autologistic regression, polygons (primary dataset).
-#   S3 Table: the same for points (cross-check dataset).
-# S1 Table is the Wilcoxon comparison and S2 Table the alternative homelands
-# (data/family_homelands.csv).
+# Table 1 (polygons) and S3 Table (points)
 
 areas <- GRID_AREAS
 richness_groups <- function(dataset) {
@@ -659,8 +632,7 @@ richness_groups <- function(dataset) {
     else c(n_family = "Genealogical richness", n_language = "Language richness")
 }
 
-# Autologistic entry: coefficient (Holm p across settings);
-# "*" marks a Firth refit
+# Coefficient (Holm p); * = Firth refit
 autologistic_cells <- autologistic_coefs[autologistic_coefs$term != "(Intercept)", ]
 autologistic_cells$cell <- paste0(
     format_num(autologistic_cells$estimate), " (", format_p(autologistic_cells$p_holm_settings), ")",
@@ -702,7 +674,7 @@ write.csv(tables$table_1$df, here("out", "table_1.csv"), row.names = FALSE)
 write_pdf(tables$s3$lines, here("out", "S3_Table.pdf"))
 write.csv(tables$s3$df, here("out", "S3_Table.csv"), row.names = FALSE)
 
-# S4 Table: drainage density under three channel definitions
+# S4 Table
 
 drain_entry <- function(min_order, cell_size, col) {
     r <- drainage_sens[drainage_sens$min_order == min_order & drainage_sens$area_km2 == cell_size &
@@ -726,7 +698,7 @@ write_pdf(c("S4 Table. Drainage density coefficient under three channel definiti
             text_table(drain_si, align = c("l", "l", rep("r", 3)))),
           here("out", "S4_Table.pdf"))
 
-# S1 Text: every autologistic fit in full, with Holm-adjusted p-values
+# S1 Text
 
 si <- list()
 for (cell_size in GRID_AREAS) {

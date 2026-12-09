@@ -46,18 +46,9 @@ extract_raster_values <- function(grid, rasters) {
     return(grid)
 }
 
-# Drainage density = total channel length in a cell / the cell's LAND area (km/km2).
-# Dividing by land area, not cell area, matters for coastal cells, which are
-# partly sea (cells are kept from 10% land, MIN_OVERLAP).
-#
-# Channels: MERIT Hydro-Vector (Lin et al. 2021), the network extracted with a
-# CONSTANT drainage-density threshold (files pfaf_constant_Dd_6*; not the
-# variable-Dd network, whose channel threshold is predicted partly from climate).
-# The 25 km2 channel-initiation threshold is that of the constant network.
-#
-# `min_order` keeps only channels of Strahler order >= min_order (field
-# strmOrder, 1-9). The main covariate uses all channels (min_order = 1); higher
-# orders are a sensitivity check on the channel definition (S4 Table).
+# Drainage density: channel length / land area (km/km2)
+# Channels from MERIT Hydro-Vector, constant-Dd network (pfaf_constant_Dd_6*)
+# min_order > 1 keeps higher Strahler orders only (S4 Table)
 extract_river_density <- function(grid, rivers, boundary = south_america, min_order = 1) {
     cat("Computing drainage density...\n")
     land <- st_union(st_make_valid(st_as_sf(boundary)))
@@ -89,12 +80,10 @@ extract_shp_values <- function(grid, shp, col_name, agg_fun) {
     return(res)
 }
 
-# Strahler-order thresholds for the sensitivity check (columns
-# river_density_order2 and river_density_order3)
+# Strahler orders for the sensitivity check
 RIVER_MIN_ORDERS <- c(2, 3)
 
-# Grids and their per-cell covariates are cached in grids.rds, so the analysis
-# runs without the river network and rasters (see data/PROVENANCE.md)
+# Grids are cached in grids.rds (rivers and rasters not needed)
 
 .grid_cache <- NULL
 

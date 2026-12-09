@@ -1,6 +1,4 @@
-# Text and PDF output for the tables and S1 Text.
-
-# Labels for the covariates in the tables
+# Covariate labels
 TERM_LABELS <- c(
     farming_age = "Cultivation antiquity",
     npp = "NPP",
@@ -10,8 +8,7 @@ TERM_LABELS <- c(
     autocov = "Neighbor term"
 )
 
-# Readable term names for the printed model output in S1 Text (see the note on
-# internal covariate names in R/modeling.R)
+# Term names for S1 Text
 DISPLAY_TERMS <- c(
     farming_age = "cultivation_antiquity",
     npp = "npp",
@@ -26,9 +23,7 @@ format_p <- function(p) ifelse(is.na(p), "",
                                ifelse(p < 0.001, "<0.001", formatC(p, format = "f", digits = 3)))
 format_num <- function(x, digits = 2) formatC(x, format = "f", digits = digits)
 
-# One fit in S1 Text: the residual Moran's I of the non-spatial fit (the
-# diagnostic that motivates the spatial model), the autologistic fit (ML or
-# Firth), its Holm-adjusted p-values and its residual Moran's I.
+# One fit in S1 Text
 fit_block <- function(res, area, label, holm = NULL) {
     holm_lines <- if (!is.null(holm)) {
         c("", "Holm-adjusted p-values", "",
@@ -55,7 +50,7 @@ fit_block <- function(res, area, label, holm = NULL) {
       "", "")
 }
 
-# Model summary with readable term names (coefficient rows and formula).
+# Model summary with readable term names
 print_summary <- function(model) {
     sm <- summary(model)
     rownames(sm$coefficients) <- display_term(rownames(sm$coefficients))
@@ -80,10 +75,7 @@ text_table <- function(df, align = NULL) {
           line(vapply(body, function(x) x[r], character(1))), character(1)))
 }
 
-# Results table (Table 1, S3 Table) for one dataset: rows = covariates, grouped by richness measure (genealogical, then
-# language); columns = the five cell areas. `cells` has columns target,
-# area_km2, term and cell (the formatted entry). `counts` has target, area_km2
-# and cell (e.g. "128 (21)"), shown as the first row of each group.
+# Table 1 / S3 Table: covariates by richness measure, one column per cell area
 unified_table <- function(cells, counts, groups, terms, areas) {
     rows <- list()
     for (g in names(groups)) {
@@ -104,11 +96,8 @@ unified_table <- function(cells, counts, groups, terms, areas) {
 }
 
 write_pdf <- function(lines, file, max_cex = 0.8) {
-    # Printed test output (e.g. Moran's I) contains tabs, which the PDF font
-    # cannot measure (one warning per line). Expand them to spaces.
+    # Tabs and curly quotes give font warnings in the PDF
     lines <- gsub("\t", "    ", lines)
-    # Likewise R's curly quotes (e.g. in "Signif. codes"), which the PDF font
-    # replaces with straight ones, again with one warning each.
     lines <- chartr("\u2018\u2019\u201c\u201d", "''\"\"", lines)
     pdf(file, width = 8.5, height = 11, family = "mono", title = basename(file))
     on.exit(grDevices::dev.off())
