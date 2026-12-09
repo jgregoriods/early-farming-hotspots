@@ -1,4 +1,10 @@
-# Wichmann's "minimal distance" homeland estimate.
+# Wichmann's "minimal distance" homeland estimate (S2 Table, S3 Fig): for each
+# family in data/family_homelands.csv, the language whose location minimizes
+# the mean great-circle distance to all other languages of the family in
+# Glottolog (all members with coordinates, including the few outside South
+# America). Fills the md_* columns of data/family_homelands.csv.
+#
+# Run separately, from the repository root: Rscript R/md_homelands.R
 
 suppressPackageStartupMessages({
     library(here)

@@ -13,16 +13,21 @@ HOTSPOT_FILL <- "#B5433E"
 MD_FILL <- "white"
 REST_FILL <- "grey65"
 
+# PLOS figure rules: text in Arial, 8-12 pt. On machines without Arial,
+# fontconfig substitutes the metric-compatible Liberation Sans.
+FONT_FAMILY <- "Arial"
+MIN_TEXT_PT <- 8
+
 sa_map <- st_as_sf(south_america)
 
 land_base <- function() geom_sf(data = sa_map, fill = LAND_FILL, color = COAST_COLOR, linewidth = COAST_WIDTH)
 coastline <- function() geom_sf(data = sa_map, fill = NA, color = COAST_COLOR, linewidth = COAST_WIDTH)
 
 map_theme <- function(base_size = 11, coords = TRUE) {
-    theme_minimal(base_size = base_size) +
+    theme_minimal(base_size = base_size, base_family = FONT_FAMILY) +
         theme(
             axis.title = element_blank(),
-            axis.text = if (coords) element_text(size = base_size - 4, color = "grey45")
+            axis.text = if (coords) element_text(size = MIN_TEXT_PT, color = "grey45")
                         else element_blank(),
             panel.grid = if (coords) element_line(color = "grey90", linewidth = 0.3)
                          else element_blank(),

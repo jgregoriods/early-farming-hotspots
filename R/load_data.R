@@ -19,7 +19,7 @@ require_data <- function(path, source) {
 
 get_rivers <- function()
     vect(require_data(here("data/projected_shp/rivers.shp"),
-                      "MERIT Hydro-Vector, Lin et al. 2021 (CC BY-NC)"))
+                      "MERIT Hydro-Vector, Lin et al. 2021"))
 
 get_rasters <- function() {
     dir <- here("data/projected_rasters")
@@ -29,14 +29,15 @@ get_rasters <- function() {
     lapply(files, rast)
 }
 
-# Remove unattested, unclassifiable, bookkeeping ...
+# Glottolog pseudo-families removed: unattested, unclassifiable, bookkeeping,
+# sign languages, pidgins, mixed languages, speech registers, artificial languages
 
 EXCLUDED_FAMILY_IDS <- c(
     "unat1236", "uncl1493", "book1242", "sign1238",
     "pidg1258", "mixe1287", "spee1234", "arti1236"
 )
 
-# Remove non-indigenous languages
+# Non-Indigenous languages removed: Indo-European, and Caribbean Javanese
 
 INDO_EUROPEAN_FAMILY_ID <- "indo1319"
 NON_INDIGENOUS_GLOTTOCODES <- c("cari1276")
@@ -73,17 +74,12 @@ glottography <- glottography[lengths(st_intersects(glottography, st_as_sf(south_
 languoid_full <- read.csv(here("data/languoid.csv"))
 languoid_level <- function(codes) languoid_full$level[match(codes, languoid_full$id)]
 
-# Revision (data audit, 2026-12-02): polygons without a Glottolog link.
-# Previously every polygon without a glottocode (except "No label") was kept
-# and counted as an isolate, i.e. a separate family, which inflated
-# genealogical richness (11 polygons in South America). Now:
-#   - three are linked by name to Glottolog 5.3, where the identification is
-#     unambiguous (below);
-#   - all other unlinked polygons are dropped, as their affiliation cannot be
-#     established from the source. In South America these are Churuya,
-#     Kimbaya, Katembri, Koihoma, Bohura, Arua (Tupian or Arawakan Arua?),
-#     Pauserna, Marawa (Glottolog's Marawan is Unattested, which we exclude
-#     anyway) and "No label".
+# Polygons without a Glottolog link (11 in South America): three are linked
+# by name below, where the identification with a Glottolog 5.3 language is
+# unambiguous. The rest are dropped, as their affiliation cannot be established
+# from the source: Churuya, Kimbaya, Katembri, Koihoma, Bohura, Arua (Tupian or
+# Arawakan Arua?), Pauserna, Marawa (Glottolog's Marawan is Unattested, which
+# is excluded anyway) and "No label".
 GLOTTOGRAPHY_NAME_LINKS <- c(
     `Southern Kechua` = "quec1389",   # Southern Quechua (Quechuan)
     Umutina = "umot1240",             # Umotina (Bororoan)
@@ -102,19 +98,15 @@ glottography$family_id[needs_backfill] <- backfill_family_id[needs_backfill]
 family_rows <- languoid_full[languoid_full$level == "family", ]
 family_name <- function(codes) family_rows$name[match(codes, family_rows$id)]
 
-# Revision: the non-Indigenous glottocode list is now matched against the
-# polygon's glottocode (cldf_langu). It was matched against the polygon's
-# feature id, which never matched (no effect on the data, as no polygon in
-# South America is Caribbean Javanese).
 glottography <- glottography[
     !glottography$family_id %in% EXCLUDED_FAMILY_IDS &
         !glottography$family_id %in% INDO_EUROPEAN_FAMILY_ID &
         !glottography$cldf_langu %in% NON_INDIGENOUS_GLOTTOCODES,
 ]
 
-# Revision: language identity for language richness. Ten polygons are linked to
-# a dialect glottocode (e.g. Mura, a dialect of Piraha). They now count as their
-# parent language, as dialects are not counted as languages (cf. Glottolog
+# Language identity for language richness. Ten polygons are linked to a
+# dialect glottocode (e.g. Mura, a dialect of Piraha); they count as their
+# parent language, as dialects are not counted as languages (cf. the Glottolog
 # filtering above). Polygons linked to a family-level glottocode (e.g. Kampa,
 # Kuna; 32 in South America) cannot be resolved to a language and each counts
 # as one language.
@@ -131,15 +123,14 @@ glottography$language_id <- language_of(glottography$cldf_langu)
 
 # Polygons with no family in Glottolog take their own glottocode as family_id:
 # isolates, and polygons linked to a top-level family glottocode (e.g. Chocoan,
-# Chiquitano). Revision: a polygon is an isolate when its family_id is a
-# language-level glottocode. This covers isolates and dialects of isolates
-# (Glottolog gives Mura the family pira1253, the Piraha language), and no
-# longer marks family-level links as isolates. Used for Fig 1 only.
+# Chiquitano). A polygon is an isolate when its family_id is a language-level
+# glottocode, which covers isolates and dialects of isolates (Glottolog gives
+# Mura the family pira1253, the Piraha language). Used for Fig 1 only.
 no_family <- is.na(glottography$family_id)
 glottography$family_id[no_family] <- glottography$cldf_langu[no_family]
 glottography$isolate <- languoid_level(glottography$family_id) %in% "language"
 
-# Function to load the C14 dates for transition to cultivation from Souza et al. 2025
+# Radiocarbon dates for the transition to plant cultivation (Gregorio de Souza et al. 2025)
 
 load_farming_dates <- function(path = here("data/c14dates.csv")) {
     dates <- read.csv(path)

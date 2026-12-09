@@ -1,16 +1,16 @@
-# Data provenance and licences
+# Data provenance and licenses
 
 Every input to the analysis is third-party. This file records their provenance and license.
 The analysis runs without the missing files, since `grids.rds` in the repository root
-caches the per-cell covariates (`npp`, `bio_15`, `tri`, `river_density`) for all cell
+caches the per-cell covariates (`npp`, `bio_15`, `tri`, `river_density` and its Strahler-order variants) for all cell
 areas. The river network and environmental rasters are needed only to rebuild that
 cache from scratch.
 
 ## Included in the repository
 
-| File | Source | Licence |
+| File | Source | License |
 |---|---|---|
-| `languoid.csv` | Glottolog 5.3 (Hammarström, Forkel, Haspelmath & Bank 2026), <https://glottolog.org> | CC BY 4.0 |
+| `languoid.csv` | Glottolog 5.3 (Hammarström, Forkel, Haspelmath & Bank 2026), <https://glottolog.org>, <https://doi.org/10.5281/zenodo.18840935> | CC BY 4.0 |
 | `shp/glottography.*` | Glottography Consortium 2025, `asher2007world` v1.0.0, <https://doi.org/10.5281/zenodo.15287258>, digitised from Asher, R. E. & Christopher J. Moseley (eds.) 2007, *Atlas of the World's Languages*, 2nd edn, Routledge, and described in Ranacher et al. 2025, *Scientific Data* 12:1466, <https://doi.org/10.1038/s41597-025-05828-6> | CC BY 4.0 |
 | `projected_shp/south_america.*` | Natural Earth, Admin 0 countries, dissolved to a single South America polygon and reprojected to EPSG:6933. <https://www.naturalearthdata.com> | Public domain |
 | `c14dates.csv` | South American subset of the global food-production transition database in Gregorio de Souza, Ruiz-Pérez, Ruiz-Giralt, Lancelotti & Madella 2025, *Scientific Reports* 15:8301. <https://doi.org/10.1038/s41598-025-92782-3> | CC BY 4.0 |
@@ -23,7 +23,8 @@ cache from scratch.
 
 ## Not included
 
-These are excluded because their licences do not permit redistribution.
+These are not redistributed here. Obtain them from the original providers, under
+their own terms of use. They are only needed to rebuild `grids.rds`.
 
 | File | Source |
 |---|---|
