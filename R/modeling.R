@@ -56,6 +56,31 @@ wilcoxon_dates <- function(dated, richness_col) {
     ))
 }
 
+# Spatially constrained version of the same comparison: Moran spectral
+# randomization (Wagner & Dray 2015) of cultivation antiquity among the dated
+# cells. Each of the N_MSR surrogates keeps the spatial autocorrelation of the
+# observed ranks; the statistic is the difference in mean rank between hotspot
+# and other cells (the Wilcoxon statistic up to a constant). Neighbors: all
+# dated cells within the smallest distance band that gives every dated cell a
+# neighbor. The neighbor graph may fall into separate components (spdep warns
+# about "sub-graphs"); the randomization handles that, so the warning is
+# silenced. Two-sided p-value.
+N_MSR <- 999
+suppressMessages(requireNamespace("adespatial"))   # quiet S3-method notices
+
+msr_dates <- function(grid, richness_col, hotspot_col) {
+    d <- grid[!is.na(grid[[richness_col]]) & !is.na(grid$farming_age), ]
+    hot <- as.logical(d[[hotspot_col]])
+    xy <- st_coordinates(st_centroid(st_geometry(d)))
+    nb1 <- suppressWarnings(knn2nb(knearneigh(xy, 1)))
+    band <- max(unlist(nbdists(nb1, xy)))
+    lw <- nb2listw(suppressWarnings(dnearneigh(xy, 0, band * 1.0001)), style = "B")
+    stat <- function(v) mean(rank(v)[hot]) - mean(rank(v)[!hot])
+    x <- rank(d$farming_age)
+    null <- apply(adespatial::msr(x, lw, nrepet = N_MSR, method = "pair", simplify = TRUE), 2, stat)
+    (sum(abs(null) >= abs(stat(x))) + 1) / (N_MSR + 1)
+}
+
 # Autologistic regression
 #
 # Internal covariate names: farming_age = cultivation antiquity (oldest date in

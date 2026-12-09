@@ -243,6 +243,7 @@ kv("Settings with no hotspots", sum(hotspot_counts$n_hotspot == 0), "of 20")
 
 dates_rows <- list()
 raw_rows <- list()
+set.seed(42)   # Moran spectral randomization
 
 for (cell_size in GRID_AREAS) {
     grid <- grids[[area_label(cell_size)]]
@@ -257,6 +258,7 @@ for (cell_size in GRID_AREAS) {
         row <- wilcoxon_dates(dated, col)
         if (!is.null(row)) {
             row$area_km2 <- cell_size
+            row$p_msr <- msr_dates(grid, col, glue("hotspot_{col}"))
             dates_rows[[glue("{cell_size}_{col}")]] <- row
         }
     }
@@ -264,10 +266,11 @@ for (cell_size in GRID_AREAS) {
 
 dates_table <- do.call(rbind, dates_rows)
 dates_table <- dates_table[, c("area_km2", "target", "n_dated", "n_hotspot_dated",
-                               "median_age_hotspot", "median_age_rest", "p")]
+                               "median_age_hotspot", "median_age_rest", "p", "p_msr")]
 # Holm correction across the 20 settings
 dates_table$p_holm <- holm_across_settings(dates_table, p_col = "p", group_cols = character())
 dates_table$p_bonferroni <- bonferroni_across_settings(dates_table, p_col = "p", group_cols = character())
+dates_table$p_msr_holm <- holm_across_settings(dates_table, p_col = "p_msr", group_cols = character())
 write.csv(dates_table, here("out", "farming_age_wilcoxon.csv"), row.names = FALSE)
 raw_df <- do.call(rbind, raw_rows)
 raw_df$target_label <- factor(unlist(targets[raw_df$target]), levels = unlist(targets))
@@ -298,6 +301,10 @@ kv("Wilcoxon rank-sum", glue("p = {signif(ref_dates$p, 2)}"),
 kv("Settings with older median in hotspots",
    glue("{sum(dates_table$median_age_hotspot > dates_table$median_age_rest)}/{nrow(dates_table)}"))
 kv("Settings with Holm p < 0.05", glue("{sum(dates_table$p_holm < 0.05)}/{nrow(dates_table)}"))
+kv("Spatial test (MSR)", glue("p = {signif(ref_dates$p_msr, 2)}"),
+   glue("Holm over 20 settings: {signif(ref_dates$p_msr_holm, 2)}"))
+kv("Settings with MSR Holm p < 0.05", glue("{sum(dates_table$p_msr_holm < 0.05)}/{nrow(dates_table)}"),
+   glue("min {signif(min(dates_table$p_msr_holm), 2)}"))
 
 save_figure(here("plots", "SI", "S2_Fig.tif"), p_dates, width = 7.5, height = 6.5)
 
@@ -312,12 +319,20 @@ si_dates <- data.frame(
                formatC(dates_table$p, format = "f", digits = 3),
                formatC(dates_table$p, format = "e", digits = 2)),
     `p (Holm)` = format_p(dates_table$p_holm),
+    `p spatial` = format_p(dates_table$p_msr),
+    `p spatial (Holm)` = format_p(dates_table$p_msr_holm),
     check.names = FALSE
 )
 
-s2 <- text_table(si_dates, align = c("l", "l", "r", "r", "r", "r", "r", "r"))
+s1_table <- c(
+    "S1 Table. Cultivation antiquity in hotspots and other cells.",
+    "Medians in cal BP; only cells with at least one dated site. p: two-sided Wilcoxon",
+    "rank-sum test. p spatial: two-sided test against 999 Moran spectral randomizations",
+    "of cultivation antiquity, which preserve its spatial autocorrelation. Holm",
+    "correction across the 20 settings.", "",
+    text_table(si_dates, align = c("l", "l", rep("r", 8))))
 
-write_pdf(s2, here("out", "S1_Table.pdf"))
+write_pdf(s1_table, here("out", "S1_Table.pdf"))
 item("out/S1_Table.pdf")
 
 # Figure 3
