@@ -37,33 +37,6 @@ network). It writes:
 | `out/S4_Table.pdf` | S4 Table: drainage density under three channel definitions (all channels, Strahler order ≥ 2, ≥ 3) |
 | `out/*.csv` | Source coverage and agreement, richness correlations, hotspot counts, and the full coefficient tables behind every table above |
 
-## Statistical choices
-
-- **Grids:** equal-area hexagons (EASE-Grid 2.0, EPSG:6933) of 25,000, 50,000,
-  100,000 (reference), 175,000 and 250,000 km²; cells with at least 10% land.
-- **Richness:** genealogical (families, each isolate counting as one) and
-  language richness, from Glottography range polygons (primary dataset) and
-  Glottolog point locations (cross-check).
-- **Hotspots** are cells whose one-sided Getis-Ord Gi* p-value survives
-  Benjamini–Hochberg FDR control (q < 0.05) within each grid.
-- **Cultivation antiquity** of a cell is its oldest radiocarbon date for the
-  transition to plant cultivation; only cells with a date are modeled.
-- **Multiple testing:** p-values are Holm-adjusted per term across the 20
-  settings (5 cell areas × 2 richness measures × 2 datasets).
-- **Model:** autologistic regression, with the proportion of a cell's
-  neighbors that are hotspots as the neighbor term. A non-spatial logistic fit
-  is used only for its residual Moran's I. Separated fits are refitted with
-  Firth's bias-reduced logistic regression (brglm2).
-- Covariates are standardized within each fit; the neighbor term is left on its
-  0–1 scale.
-- Hotspot and non-hotspot cells are also compared with a two-sided Wilcoxon
-  rank-sum test of cultivation antiquity (Holm-adjusted across the 20 settings).
-- **Drainage density** is channel length over the cell's land area, from the
-  MERIT Hydro-Vector network with a constant channel-initiation threshold (all
-  Strahler orders).
-  `grids.rds` also caches densities for Strahler order ≥ 2 and ≥ 3, used in a
-  sensitivity check (S4 Table).
-
 ## Data
 
 See `data/PROVENANCE.md` for the source and license of every input.
