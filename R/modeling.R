@@ -1,5 +1,6 @@
-# Significance threshold for Gi* z-scores
-GI_THRESHOLD <- 1.96
+# FDR threshold for Gi* hotspots
+FDR_Q <- 0.05
+HOTSPOT_LABEL <- "BH-FDR q < 0.05"
 
 hotspot_stats <- function(grid, richness_col) {
     analysis <- !is.na(grid[[richness_col]])
@@ -9,12 +10,18 @@ hotspot_stats <- function(grid, richness_col) {
 
     gi <- rep(NA_real_, nrow(grid))
     gi[analysis] <- as.numeric(localG(grid[[richness_col]][analysis], listw_gi, zero.policy = TRUE))
-    hotspot <- !is.na(gi) & gi > GI_THRESHOLD
 
+    # One-sided p-values, BH-adjusted within the grid
+    gi_q <- rep(NA_real_, nrow(grid))
+    gi_q[analysis] <- p.adjust(pnorm(gi[analysis], lower.tail = FALSE), method = "BH")
+
+    hotspot <- !is.na(gi_q) & gi_q < FDR_Q
+
+    # Share of neighbors that are hotspots (autologistic term)
     autocov <- rep(NA_real_, nrow(grid))
     autocov[analysis] <- lag.listw(listw_nb, as.numeric(hotspot[analysis]), zero.policy = TRUE)
 
-    return(data.frame(gi = gi, hotspot = hotspot, autocov = autocov))
+    return(data.frame(gi = gi, gi_q = gi_q, hotspot = hotspot, autocov = autocov))
 }
 
 dated_cells <- function(grid, richness_col, hotspot_col) {
@@ -23,6 +30,7 @@ dated_cells <- function(grid, richness_col, hotspot_col) {
     return(dated)
 }
 
+# Wilcoxon test of farming age in hotspots vs. rest (ignores spatial dependence)
 wilcoxon_dates <- function(dated, richness_col) {
     if (sum(dated$hotspot) < 3 || sum(dated$hotspot) > nrow(dated) - 3) {
         return(NULL)
@@ -38,10 +46,10 @@ wilcoxon_dates <- function(dated, richness_col) {
     ))
 }
 
-# Logistic and autologistic regression
+# Autologistic regression
 
 ENV_VARS <- c("npp", "bio_15", "tri", "river_density")
-MIN_FIT_CELLS <- 5
+COVARIATES <- c("farming_age", ENV_VARS)
 
 test_spatial_autocorrelation <- function(model, grid) {
     resid <- residuals(model, type = "pearson")
@@ -51,14 +59,18 @@ test_spatial_autocorrelation <- function(model, grid) {
     return(moran_test)
 }
 
-coef_rows <- function(model, target, model_label, cell_size, n, n_hotspot, moran) {
-    tab <- summary(model)$coefficients
+# One row per term
+coef_rows <- function(res, target, cell_size) {
+    tab <- summary(res$model_auto)$coefficients
     data.frame(
-        target = target, area_km2 = cell_size, model = model_label,
-        n = n, n_hotspot = n_hotspot, term = rownames(tab),
+        target = target, area_km2 = cell_size, model = "autologistic",
+        estimator = res$estimator,
+        n = res$n, n_hotspot = res$n_hotspot, term = rownames(tab),
         estimate = tab[, "Estimate"], std_error = tab[, "Std. Error"],
         z_value = tab[, "z value"], p_value = tab[, "Pr(>|z|)"],
-        moran_i = moran$estimate[["Moran I statistic"]], moran_p = moran$p.value,
+        moran_i = res$moran_auto$estimate[["Moran I statistic"]], moran_p = res$moran_auto$p.value,
+        moran_nonspatial_i = res$moran_nonspatial$estimate[["Moran I statistic"]],
+        moran_nonspatial_p = res$moran_nonspatial$p.value,
         row.names = NULL
     )
 }
@@ -72,32 +84,64 @@ fit_quietly <- function(expr) {
     list(value = value, warnings = warnings)
 }
 
-fit_pair <- function(grid, richness_col, cell_size) {
+# glm warnings that signal separation
+SEPARATION_WARNINGS <- "fitted probabilities numerically 0 or 1|algorithm did not converge"
+
+# Autologistic model on the dated cells; Firth refit if ML separates
+fit_autologistic <- function(grid, richness_col,
+                             hotspot_col = glue("hotspot_{richness_col}"),
+                             autocov_col = glue("autocov_{richness_col}")) {
     grid_t <- grid[!is.na(grid[[richness_col]]), ]
     df <- data.frame(
-        hotspot = as.integer(grid_t[[glue("hotspot_{richness_col}")]]),
+        hotspot = as.integer(grid_t[[hotspot_col]]),
         farming_age = grid_t$farming_age,
         st_drop_geometry(grid_t[, ENV_VARS, drop = FALSE]),
-        autocov = grid_t[[glue("autocov_{richness_col}")]]
+        autocov = grid_t[[autocov_col]]
     )
 
     keep <- complete.cases(df)
     grid_fit <- grid_t[keep, ]
     df <- df[keep, ]
 
-    fmla <- paste("hotspot ~ farming_age +", paste(ENV_VARS, collapse = " + "))
-    plain <- fit_quietly(glm(as.formula(fmla), family = binomial(), data = df))
-    auto <- fit_quietly(glm(as.formula(paste(fmla, "+ autocov")), family = binomial(), data = df))
-    model <- plain$value
-    model_auto <- auto$value
+    df[COVARIATES] <- lapply(df[COVARIATES], function(v) as.numeric(scale(v)))
 
-    moran <- test_spatial_autocorrelation(model, grid_fit)
-    moran_auto <- test_spatial_autocorrelation(model_auto, grid_fit)
+    fmla <- paste("hotspot ~", paste(COVARIATES, collapse = " + "))
+
+    nonspatial <- fit_quietly(glm(as.formula(fmla), family = binomial(), data = df))
+
+    fmla_auto <- as.formula(paste(fmla, "+ autocov"))
+    auto <- fit_quietly(glm(fmla_auto, family = binomial(), data = df))
+    estimator <- "ML"
+
+    # Firth's bias-reduced logistic regression
+    if (any(grepl(SEPARATION_WARNINGS, auto$warnings))) {
+        ml_warnings <- auto$warnings
+        auto <- fit_quietly(glm(fmla_auto, family = binomial(), data = df,
+                                method = brglm2::brglmFit, type = "AS_mean"))
+        auto$warnings <- c(paste("ML:", ml_warnings), auto$warnings,
+                           "refitted with Firth's bias-reduced logistic regression")
+        estimator <- "Firth"
+    }
 
     return(list(
-        model = model, model_auto = model_auto,
-        moran = moran, moran_auto = moran_auto,
+        model_auto = auto$value,
+        estimator = estimator,
+        moran_nonspatial = test_spatial_autocorrelation(nonspatial$value, grid_fit),
+        moran_auto = test_spatial_autocorrelation(auto$value, grid_fit),
         n = nrow(df), n_hotspot = sum(df$hotspot),
-        warnings = unique(c(plain$warnings, auto$warnings))
+        warnings = unique(auto$warnings)
     ))
+}
+
+# Holm across the 20 settings, per term
+holm_across_settings <- function(df, p_col = "p_value", group_cols = "term",
+                                 exclude_terms = "(Intercept)") {
+    out <- rep(NA_real_, nrow(df))
+    use <- if ("term" %in% names(df)) !df$term %in% exclude_terms else rep(TRUE, nrow(df))
+    groups <- if (length(group_cols)) interaction(df[group_cols], drop = TRUE) else factor(rep(1, nrow(df)))
+    for (g in levels(groups)) {
+        i <- which(use & groups == g)
+        out[i] <- p.adjust(df[[p_col]][i], method = "holm")
+    }
+    out
 }

@@ -41,22 +41,23 @@ extract_raster_values <- function(grid, rasters) {
     cat("Extracting raster values...\n")
     for (i in seq_along(rasters)) {
         raster <- rasters[[i]]
-        raster_name <- names(raster)
-
-        agg_fun <- median
-
-        grid[[raster_name]] <- extract(raster, vect(grid), fun=agg_fun, na.rm=T)[, 2]
+        grid[[names(raster)]] <- extract(raster, vect(grid), fun = median, na.rm = TRUE)[, 2]
     }
     return(grid)
 }
 
-extract_river_density <- function(grid, rivers, boundary = south_america) {
+# Drainage density: channel length / land area (km/km2)
+# Channels from MERIT Hydro-Vector, constant-Dd network (pfaf_constant_Dd_6*)
+# min_order > 1 keeps higher Strahler orders only (S4 Table)
+extract_river_density <- function(grid, rivers, boundary = south_america, min_order = 1) {
     cat("Computing drainage density...\n")
     land <- st_union(st_make_valid(st_as_sf(boundary)))
     cell_land <- st_intersection(grid[, "CELL_ID"], land)
     cell_land$land_km2 <- as.numeric(st_area(cell_land)) / 1e6
 
-    clipped <- st_intersection(st_as_sf(rivers)["ID"], cell_land[, "CELL_ID"])
+    rivers <- st_as_sf(rivers)
+    rivers <- rivers[rivers$strmOrder >= min_order, ]
+    clipped <- st_intersection(rivers["ID"], cell_land[, "CELL_ID"])
     clipped$len_km <- as.numeric(st_length(clipped)) / 1000
     len_by_cell <- aggregate(len_km ~ CELL_ID, data = st_drop_geometry(clipped), FUN = sum)
 
@@ -79,6 +80,11 @@ extract_shp_values <- function(grid, shp, col_name, agg_fun) {
     return(res)
 }
 
+# Strahler orders for the sensitivity check
+RIVER_MIN_ORDERS <- c(2, 3)
+
+# Grids are cached in grids.rds (rivers and rasters not needed)
+
 .grid_cache <- NULL
 
 get_grid <- function(area_km2) {
@@ -94,7 +100,10 @@ get_grid <- function(area_km2) {
     kv(area_pretty(area_km2), "building ...")
     grid <- make_grid(area_km2, south_america)
     grid <- extract_raster_values(grid, get_rasters())
-    grid$river_density <- extract_river_density(grid, get_rivers())
+    rivers <- get_rivers()
+    grid$river_density <- extract_river_density(grid, rivers)
+    for (k in RIVER_MIN_ORDERS)
+        grid[[paste0("river_density_order", k)]] <- extract_river_density(grid, rivers, min_order = k)
     .grid_cache[[key]] <<- grid
     saveRDS(.grid_cache, path)
     kv(area_pretty(area_km2), glue("{nrow(grid)} cells"), "built and cached")

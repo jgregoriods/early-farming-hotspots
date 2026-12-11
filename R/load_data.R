@@ -19,7 +19,7 @@ require_data <- function(path, source) {
 
 get_rivers <- function()
     vect(require_data(here("data/projected_shp/rivers.shp"),
-                      "MERIT Hydro-Vector, Lin et al. 2021 (CC BY-NC)"))
+                      "MERIT Hydro-Vector, Lin et al. 2021"))
 
 get_rasters <- function() {
     dir <- here("data/projected_rasters")
@@ -69,11 +69,22 @@ glottography <- aggregate(
 ) |> st_transform(crs(south_america))
 
 glottography <- glottography[lengths(st_intersects(glottography, st_as_sf(south_america))) > 0, ]
-glottography <- glottography[!(glottography$name == "No label" & is.na(glottography$cldf_langu)), ]
+
+languoid_full <- read.csv(here("data/languoid.csv"))
+languoid_level <- function(codes) languoid_full$level[match(codes, languoid_full$id)]
+
+# Link unlinked polygons by name where unambiguous; drop the rest
+GLOTTOGRAPHY_NAME_LINKS <- c(
+    `Southern Kechua` = "quec1389",   # Southern Quechua (Quechuan)
+    Umutina = "umot1240",             # Umotina (Bororoan)
+    Pauxi = "paux1235"                # Pauxi (Cariban)
+)
+link <- is.na(glottography$cldf_langu) & glottography$name %in% names(GLOTTOGRAPHY_NAME_LINKS)
+glottography$cldf_langu[link] <- GLOTTOGRAPHY_NAME_LINKS[glottography$name[link]]
+glottography <- glottography[!is.na(glottography$cldf_langu), ]
 
 # Fill in missing family_id in Glottography from Glottolog
 
-languoid_full <- read.csv(here("data/languoid.csv"))
 backfill_family_id <- languoid_full$family_id[match(glottography$cldf_langu, languoid_full$id)]
 needs_backfill <- is.na(glottography$family_id) & !is.na(backfill_family_id) & backfill_family_id != ""
 glottography$family_id[needs_backfill] <- backfill_family_id[needs_backfill]
@@ -84,12 +95,25 @@ family_name <- function(codes) family_rows$name[match(codes, family_rows$id)]
 glottography <- glottography[
     !glottography$family_id %in% EXCLUDED_FAMILY_IDS &
         !glottography$family_id %in% INDO_EUROPEAN_FAMILY_ID &
-        !glottography$id %in% NON_INDIGENOUS_GLOTTOCODES,
+        !glottography$cldf_langu %in% NON_INDIGENOUS_GLOTTOCODES,
 ]
 
-glottography$language_id <- ifelse(is.na(glottography$cldf_langu), glottography$name, glottography$cldf_langu)
-glottography$isolate <- is.na(glottography$family_id)
-glottography$family_id[glottography$isolate] <- glottography$language_id[glottography$isolate]
+# Dialects count as their parent language
+language_of <- function(codes) {
+    out <- codes
+    dialect <- languoid_level(out) %in% "dialect"
+    while (any(dialect)) {
+        out[dialect] <- languoid_full$parent_id[match(out[dialect], languoid_full$id)]
+        dialect <- languoid_level(out) %in% "dialect"
+    }
+    out
+}
+glottography$language_id <- language_of(glottography$cldf_langu)
+
+# Isolates take their own glottocode as family_id (isolate flag for Figure 1)
+no_family <- is.na(glottography$family_id)
+glottography$family_id[no_family] <- glottography$cldf_langu[no_family]
+glottography$isolate <- languoid_level(glottography$family_id) %in% "language"
 
 # Function to load the C14 dates for transition to cultivation from Souza et al. 2025
 

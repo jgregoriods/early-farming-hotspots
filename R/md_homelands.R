@@ -1,4 +1,5 @@
 # Wichmann's "minimal distance" homeland estimate.
+# Run separately: Rscript R/md_homelands.R
 
 suppressPackageStartupMessages({
     library(here)

@@ -49,11 +49,12 @@ kv("Isolates", sum(glottolog$isolate))
 kv("Glottography range polygons", nrow(glottography))
 kv("Farming transition dates", nrow(farming_dates))
 
+# Polygons (primary) first, then points
 targets <- list(
-    n_family = "Genealogical (points)",
     n_family_poly = "Genealogical (polygons)",
-    n_language = "Language (points)",
-    n_language_poly = "Language (polygons)"
+    n_language_poly = "Language (polygons)",
+    n_family = "Genealogical (points)",
+    n_language = "Language (points)"
 )
 
 # Compare Glottolog and Glottography
@@ -91,6 +92,7 @@ prepare_grid <- function(cell_size) {
         grid[[glue("gi_{col}")]] <- stats$gi
         grid[[glue("hotspot_{col}")]] <- stats$hotspot
         grid[[glue("autocov_{col}")]] <- stats$autocov
+        grid[[glue("gi_q_{col}")]] <- stats$gi_q
     }
     return(grid)
 }
@@ -155,7 +157,7 @@ p_family <- ggplot() +
         legend.position.inside = c(0.84, 0.19),
         legend.justification = c(0.5, 0.5),
         legend.title = element_text(size = 9, face = "bold"),
-        legend.text = element_text(size = 7.5),
+        legend.text = element_text(size = MIN_TEXT_PT),
         legend.key.size = unit(10, "pt"),
         legend.background = element_rect(fill = alpha("white", 0.85), color = NA),
         legend.margin = margin(4, 6, 4, 4)
@@ -182,13 +184,13 @@ panels <- c(
     }),
     lapply(seq_along(targets), function(i) {
         p <- hotspot_panel(grid_ref, names(targets)[i], NULL, base_size = 9, coords = FALSE)
-        if (i == 1) row_label(p, "Gi* hot spots") else p
+        if (i == 1) row_label(p, "Gi* hotspots") else p
     })
 )
 
 save_figure(here("plots", "Fig2.tif"),
             wrap_plots(panels, nrow = 2) &
-                theme(legend.key.width = unit(7, "pt"), legend.text = element_text(size = 6.5),
+                theme(legend.key.width = unit(7, "pt"), legend.text = element_text(size = MIN_TEXT_PT),
                       legend.title = element_text(size = 8)),
             width = 7.5, height = 5.6)
 
@@ -200,7 +202,7 @@ sweep_panel <- function(grid, col, area, first_row, first_col) {
                   base_size = 9, coords = FALSE) +
         labs(y = if (first_col) area else NULL) +
         theme(axis.title.y = element_text(size = 8, angle = 90),
-              plot.title = element_text(size = 7.5, hjust = 0.5, lineheight = 0.95))
+              plot.title = element_text(size = MIN_TEXT_PT, hjust = 0.5, lineheight = 0.95))
 }
 
 sweep <- list()
@@ -215,6 +217,24 @@ for (i in seq_along(GRID_AREAS)) {
 save_figure(here("plots", "SI", "S1_Fig.tif"),
             wrap_plots(sweep, nrow = length(GRID_AREAS), byrow = TRUE),
             width = 5.6, height = 8.7)
+
+# Hotspot counts
+hotspot_counts <- do.call(rbind, lapply(GRID_AREAS, function(cell_size) {
+    g <- st_drop_geometry(grids[[area_label(cell_size)]])
+    do.call(rbind, lapply(names(targets), function(col) data.frame(
+        area_km2 = cell_size, target = col,
+        n_cells = sum(!is.na(g[[col]])),
+        n_hotspot = sum(g[[glue("hotspot_{col}")]])
+    )))
+}))
+write.csv(hotspot_counts, here("out", "hotspot_counts.csv"), row.names = FALSE)
+
+ref_counts <- hotspot_counts[hotspot_counts$area_km2 == REFERENCE_AREA &
+                             hotspot_counts$target == "n_family_poly", ]
+section(glue("Hotspots ({HOTSPOT_LABEL})"))
+kv(glue("Genealogical polygons, {area_pretty(REFERENCE_AREA)}"), ref_counts$n_hotspot,
+   glue("of {ref_counts$n_cells} cells"))
+kv("Settings with no hotspots", sum(hotspot_counts$n_hotspot == 0), "of 20")
 
 # Farming age in hotspots vs. rest of the cells
 
@@ -242,30 +262,47 @@ for (cell_size in GRID_AREAS) {
 dates_table <- do.call(rbind, dates_rows)
 dates_table <- dates_table[, c("area_km2", "target", "n_dated", "n_hotspot_dated",
                                "median_age_hotspot", "median_age_rest", "p")]
+# Holm correction across the 20 settings
+dates_table$p_holm <- holm_across_settings(dates_table, p_col = "p", group_cols = character())
+write.csv(dates_table, here("out", "farming_age_wilcoxon.csv"), row.names = FALSE)
 raw_df <- do.call(rbind, raw_rows)
 raw_df$target_label <- factor(unlist(targets[raw_df$target]), levels = unlist(targets))
-raw_df$hotspot_label <- factor(ifelse(raw_df$hotspot == 1, "Hot spot", "Rest"), levels = c("Rest", "Hot spot"))
+raw_df$hotspot_label <- factor(ifelse(raw_df$hotspot == 1, "Hotspot", "Rest"), levels = c("Rest", "Hotspot"))
 raw_df$area_label <- factor(area_pretty(raw_df$area_km2), levels = area_pretty(GRID_AREAS))
 
 set.seed(42)
 p_dates <- ggplot(raw_df, aes(x = hotspot_label, y = farming_age, fill = hotspot_label)) +
     geom_boxplot(outlier.shape = NA, alpha = 0.5, width = 0.6) +
     geom_jitter(width = 0.15, size = 0.9, alpha = 0.6) +
-    scale_fill_manual(values = c("Rest" = REST_FILL, "Hot spot" = HOTSPOT_FILL), guide = "none") +
+    scale_fill_manual(values = c("Rest" = REST_FILL, "Hotspot" = HOTSPOT_FILL), guide = "none") +
     facet_grid(target_label ~ area_label) +
-    labs(x = NULL, y = "Cultivation age (cal BP)") +
-    theme_minimal() +
-    theme(strip.text.y = element_text(angle = 0, size = 7), strip.text.x = element_text(size = 7),
-          axis.text = element_text(size = 6.5), axis.title = element_text(size = 8))
+    labs(x = NULL, y = "Cultivation antiquity (cal BP)") +
+    theme_minimal(base_family = FONT_FAMILY) +
+    theme(strip.text.y = element_text(angle = 0, size = MIN_TEXT_PT), strip.text.x = element_text(size = MIN_TEXT_PT),
+          axis.text = element_text(size = MIN_TEXT_PT), axis.title = element_text(size = 9))
 
 ref_dates <- dates_table[dates_table$area_km2 == REFERENCE_AREA &
                          dates_table$target == "n_family_poly", ]
 
-section(glue("Cultivation age in hotspots, {area_pretty(REFERENCE_AREA)}"))
+section(glue("Cultivation antiquity in hotspots, {area_pretty(REFERENCE_AREA)}"))
 kv("Dated cells, of which hotspots", glue("{ref_dates$n_dated} / {ref_dates$n_hotspot_dated}"))
 kv("Median age in hotspot cells", glue("{round(ref_dates$median_age_hotspot)} cal BP"))
 kv("Median age in the rest", glue("{round(ref_dates$median_age_rest)} cal BP"))
-kv("Wilcoxon rank-sum", glue("p = {signif(ref_dates$p, 2)}"))
+kv("Wilcoxon rank-sum", glue("p = {signif(ref_dates$p, 2)}"),
+   glue("Holm over 20 settings: {signif(ref_dates$p_holm, 2)}"))
+# Summary over the 20 settings
+kv("Settings with older median in hotspots",
+   glue("{sum(dates_table$median_age_hotspot > dates_table$median_age_rest)}/{nrow(dates_table)}"))
+kv("Settings with Holm p < 0.05", glue("{sum(dates_table$p_holm < 0.05)}/{nrow(dates_table)}"))
+
+# Number of dates per cell in hotspots vs. rest (research intensity)
+ref_dated <- dated_cells(grid_ref, "n_family_poly", "hotspot_n_family_poly")
+joined <- st_drop_geometry(st_join(grid_ref, farming_dates))
+n_dates <- table(joined$CELL_ID[!is.na(joined$AgeCalBP)])
+ref_dated$n_dates <- as.integer(n_dates[as.character(ref_dated$CELL_ID)])
+kv("Dates per cell, hotspots vs. rest",
+   glue("median {median(ref_dated$n_dates[ref_dated$hotspot == 1])} vs. {median(ref_dated$n_dates[ref_dated$hotspot == 0])}"),
+   glue("Wilcoxon p = {signif(wilcox.test(n_dates ~ hotspot, data = ref_dated)$p.value, 2)}"))
 
 save_figure(here("plots", "SI", "S2_Fig.tif"), p_dates, width = 7.5, height = 6.5)
 
@@ -279,12 +316,13 @@ si_dates <- data.frame(
     p = ifelse(dates_table$p >= 0.001,
                formatC(dates_table$p, format = "f", digits = 3),
                formatC(dates_table$p, format = "e", digits = 2)),
+    `p (Holm)` = format_p(dates_table$p_holm),
     check.names = FALSE
 )
 
-s2 <- text_table(si_dates, align = c("l", "l", "r", "r", "r", "r", "r"))
+s1 <- text_table(si_dates, align = c("l", "l", rep("r", 6)))
 
-write_pdf(s2, here("out", "S1_Table.pdf"))
+write_pdf(s1, here("out", "S1_Table.pdf"))
 item("out/S1_Table.pdf")
 
 # Figure 3
@@ -331,10 +369,16 @@ p_overlay <- ggplot() +
     map_theme()
 
 section("Figure 3: hotspots and farming dates")
+# Dates shown in the map
+dated <- !is.na(farming_dates$AgeCalBP)
+kv("Farming transition dates", sum(dated),
+   glue("{round(min(farming_dates$AgeCalBP[dated]))}-{round(max(farming_dates$AgeCalBP[dated]))} cal BP"))
+kv("  >= 5,000 cal BP", nrow(old_dates))
+kv("  >= 8,000 cal BP", nrow(oldest_dates))
 save_figure(here("plots", "Fig3.tif"),
             (p_richness + p_overlay) &
                 theme(legend.key.width = unit(8, "pt"), legend.key.height = unit(14, "pt"),
-                      legend.text = element_text(size = 7), legend.title = element_text(size = 8)),
+                      legend.text = element_text(size = MIN_TEXT_PT), legend.title = element_text(size = 9)),
             width = 7.5, height = 5.0)
 
 # S3 Fig
@@ -375,7 +419,7 @@ p_homelands <- ggplot() +
     coastline() +
     geom_sf(data = homeland_pts, aes(fill = source, shape = source),
             size = 2.6, color = "grey15", stroke = 0.5) +
-    ggrepel::geom_text_repel(data = labelled, aes(geometry = geometry, label = label),
+    ggrepel::geom_text_repel(data = labelled, aes(geometry = geometry, label = label), family = FONT_FAMILY,
                              stat = "sf_coordinates", size = 3, color = "grey10", seed = 42,
                              bg.color = "white", bg.r = 0.16,
                              point.padding = 0.5, box.padding = 0.3, force = 1,
@@ -401,11 +445,88 @@ for (k in seq_len(nrow(homelands)))
          format(glue("n = {homelands$md_n[k]}"), width = 8),
          format(homelands$md_language[k], width = 36),
          glue("{homelands$md_mean_dist_km[k]} km"))
+
+# Distance from the published homelands to the nearest hotspot cell
+hotspot_dist_km <- apply(st_distance(published, grid_ref[grid_ref$hotspot_n_family_poly, ]), 1, min) / 1000
+kv("Published homelands within 200 km of a hotspot", glue("{sum(hotspot_dist_km <= 200)}/{nrow(homelands)}"),
+   paste(glue("{homelands$abbrev} {round(hotspot_dist_km)} km"), collapse = ", "))
 save_figure(here("plots", "SI", "S3_Fig.tif"), p_homelands, width = 6.5, height = 7.5)
 
-# Logistic and autologistic regression
+# Figure 4
+# Family homelands, hotspots and early plant cultivation
+# Arrows from data/fig4_arrows.csv
 
-section("Logistic regression")
+fig4_arrows <- read.csv(here("data", "fig4_arrows.csv"))
+to_grid_crs <- function(lon, lat)
+    st_coordinates(st_transform(st_as_sf(data.frame(lon, lat), coords = 1:2, crs = 4326),
+                                st_crs(grid_ref)))
+arrow_from <- to_grid_crs(fig4_arrows$from_lon, fig4_arrows$from_lat)
+arrow_to <- to_grid_crs(fig4_arrows$to_lon, fig4_arrows$to_lat)
+fig4_arrows[c("x0", "y0")] <- arrow_from
+fig4_arrows[c("x1", "y1")] <- arrow_to
+
+# Homeland labels (offsets in km)
+FIG4_LABEL_NUDGE <- data.frame(
+    abbrev = c("CAR", "TUC", "ARW", "PAN", "QUE", "TUP", "NMJ"),
+    dx = c(230, 50, 250, -240, 220, 230, 230),
+    dy = c(120, 190, -110, 90, 30, 110, -10))
+fig4_homelands <- published
+fig4_homelands[c("x", "y")] <- st_coordinates(fig4_homelands)
+fig4_homelands <- merge(fig4_homelands, FIG4_LABEL_NUDGE)
+
+# Sites named in the caption
+FIG4_SITES <- data.frame(
+    letter = c("a", "b", "c"),
+    site = c("Pe\u00f1a Roja", "Las Vegas (Sites M5A4-67 and OGSE-80)", "Isla Manechi"),
+    dx = c(0, -110, 90), dy = c(160, 140, 150))
+site_rows <- oldest_dates[match(FIG4_SITES$site, oldest_dates$Site), ]
+stopifnot(!anyNA(site_rows$Site))
+FIG4_SITES[c("x", "y")] <- st_coordinates(site_rows)
+
+# Map frame
+FIG4_XLIM <- c(-8069829, -3199530)
+FIG4_YLIM <- c(-4038413, 1869535)
+
+p_fig4 <- ggplot() +
+    land_base() +
+    geom_sf(data = grid_ref[grid_ref$hotspot_n_family_poly, ],
+            aes(fill = "Genealogical hotspot"), color = NA) +
+    coastline() +
+    geom_segment(data = fig4_arrows, aes(x = x0, y = y0, xend = x1, yend = y1),
+                 linewidth = 0.45, color = "black",
+                 arrow = arrow(length = unit(1.6, "mm"), type = "closed")) +
+    geom_sf(data = oldest_dates, aes(shape = "Early plant cultivation"),
+            size = 2.2, fill = "white", color = "black", stroke = 0.45) +
+    geom_sf(data = fig4_homelands, shape = 15, size = 2.6, color = "black") +
+    # force = 0: ggrepel only for the halo
+    ggrepel::geom_text_repel(data = fig4_homelands, family = FONT_FAMILY,
+                             aes(x = x + dx * 1000, y = y + dy * 1000, label = abbrev),
+                             size = 3, color = "grey20", bg.color = "white", bg.r = 0.15,
+                             force = 0, force_pull = 0, segment.color = NA, seed = 42) +
+    ggrepel::geom_text_repel(data = FIG4_SITES, family = FONT_FAMILY,
+                             aes(x = x + dx * 1000, y = y + dy * 1000, label = letter),
+                             size = 3, color = "grey20", bg.color = "white", bg.r = 0.15,
+                             force = 0, force_pull = 0, segment.color = NA, seed = 42) +
+    scale_fill_manual(name = NULL, values = c(`Genealogical hotspot` = HOTSPOT_LIGHT_FILL)) +
+    scale_shape_manual(name = NULL, values = c(`Early plant cultivation` = 22)) +
+    coord_sf(xlim = FIG4_XLIM, ylim = FIG4_YLIM, expand = FALSE) +
+    map_theme() +
+    theme(legend.position = "inside", legend.position.inside = c(0.98, 0.98),
+          legend.justification = c(1, 1), legend.spacing.y = unit(0, "pt"),
+          legend.text = element_text(size = 9),
+          legend.background = element_rect(fill = alpha("white", 0.85), color = NA),
+          panel.border = element_rect(fill = NA, color = "grey20", linewidth = 0.4))
+
+section("Figure 4: homelands, hotspots and early plant cultivation")
+kv("Expansion arrows", nrow(fig4_arrows), "data/fig4_arrows.csv")
+kv("Early cultivation dates shown", nrow(oldest_dates), ">= 8,000 cal BP")
+save_figure(here("plots", "Fig4.tif"), p_fig4, width = 5.5, height = 6.3)
+
+# Autologistic regression
+
+section("Autologistic regression")
+
+polygon_targets <- names(targets)[grepl("_poly$", names(targets))]
 
 fits <- list()
 
@@ -413,47 +534,187 @@ for (cell_size in GRID_AREAS) {
     grid <- grids[[area_label(cell_size)]]
 
     for (col in names(targets)) {
-        res <- fit_pair(grid, col, cell_size)
+        res <- fit_autologistic(grid, col)
         fits[[glue("{cell_size}_{col}")]] <- list(
             res = res, cell_size = cell_size, area = area_pretty(cell_size),
-            label = targets[[col]]
+            target = col, label = targets[[col]]
         )
 
         kv(glue("{area_pretty(cell_size)}, {targets[[col]]}"),
-           glue("{format(res$n, width = 3)} cells, {format(res$n_hotspot, width = 2)} hot"))
+           glue("{format(res$n, width = 3)} cells, {format(res$n_hotspot, width = 2)} hot"),
+           if (res$estimator == "Firth") "Firth" else "")
         for (w in res$warnings) item("! ", w)
     }
 }
 
-MAIN_TABLES <- c(table_1 = "n_family_poly", table_2 = "n_language_poly")
+# Coefficients of all 20 fits
+autologistic_coefs <- do.call(rbind, lapply(fits, function(f)
+    coef_rows(f$res, f$target, f$cell_size)))
+rownames(autologistic_coefs) <- NULL
+autologistic_coefs$p_holm_settings <- holm_across_settings(autologistic_coefs)
+write.csv(autologistic_coefs, here("out", "autologistic_coefficients.csv"), row.names = FALSE)
 
-main_fits <- fits[glue("{REFERENCE_AREA}_{MAIN_TABLES}")]
-names(main_fits) <- names(MAIN_TABLES)
-
-for (nm in names(main_fits)) {
-    f <- main_fits[[nm]]
-    writeLines(fit_block(f$res, f$area, f$label), here("out", glue("{nm}.txt")))
+section("Autologistic terms with p < 0.05, of 20 settings")
+for (t in c(COVARIATES, "autocov")) {
+    x <- autologistic_coefs[autologistic_coefs$term == t, ]
+    kv(TERM_LABELS[[t]], glue("{sum(x$p_value < 0.05)} raw"),
+       glue("{sum(x$p_holm_settings < 0.05)} Holm, ",
+            "min p = {signif(min(x$p_value), 2)}"))
 }
+kv("Firth refits", sum(vapply(fits, function(f) f$res$estimator == "Firth", logical(1))), "of 20")
+moran_ns <- unique(autologistic_coefs[c("target", "area_km2", "moran_nonspatial_i", "moran_nonspatial_p", "moran_p")])
+kv("Non-spatial residual Moran's I",
+   glue("{r2(min(moran_ns$moran_nonspatial_i))}-{r2(max(moran_ns$moran_nonspatial_i))}"),
+   glue("p < 0.05 in {sum(moran_ns$moran_nonspatial_p < 0.05)} of 20"))
+kv("Autologistic residual Moran's I", glue("min p = {r2(min(moran_ns$moran_p))}"))
+
+# Drainage density: land vs. full cell area, and refits with
+# channels of Strahler order >= 2 and >= 3
+
+section("Drainage density")
+
+drainage_check <- do.call(rbind, lapply(GRID_AREAS, function(cell_size) {
+    g <- st_drop_geometry(grids[[area_label(cell_size)]])
+    per_cell_area <- g$river_density * g$overlap   # length / full cell area
+    data.frame(area_km2 = cell_size, n_cells = nrow(g),
+               n_partly_sea = sum(g$overlap < 0.95),
+               cor_land_vs_cell_area = cor(g$river_density, per_cell_area),
+               cor_all_vs_order2 = cor(g$river_density, g$river_density_order2),
+               cor_all_vs_order3 = cor(g$river_density, g$river_density_order3))
+}))
+write.csv(drainage_check, here("out", "drainage_density_check.csv"), row.names = FALSE)
+for (k in seq_len(nrow(drainage_check))) {
+    d <- drainage_check[k, ]
+    kv(area_pretty(d$area_km2), glue("{d$n_partly_sea}/{d$n_cells} < 95% land"),
+       glue("r(land, cell area) = {r2(d$cor_land_vs_cell_area)}; ",
+            "r(all, order>=2) = {r2(d$cor_all_vs_order2)}, r(all, order>=3) = {r2(d$cor_all_vs_order3)}"))
+}
+
+drainage_rows <- list()
+for (min_order in c(1, RIVER_MIN_ORDERS)) {
+    for (cell_size in GRID_AREAS) {
+        grid <- grids[[area_label(cell_size)]]
+        if (min_order > 1) grid$river_density <- grid[[glue("river_density_order{min_order}")]]
+        for (col in names(targets)) {
+            co <- if (min_order == 1) {
+                autologistic_coefs[autologistic_coefs$area_km2 == cell_size &
+                                   autologistic_coefs$target == col, ]   # main fits
+            } else coef_rows(fit_autologistic(grid, col), col, cell_size)
+            for (t in c("river_density", "farming_age")) {
+                drainage_rows[[length(drainage_rows) + 1]] <- data.frame(
+                    min_order = min_order, area_km2 = cell_size, target = col, term = t,
+                    estimator = co$estimator[1],
+                    estimate = co$estimate[co$term == t], p_value = co$p_value[co$term == t])
+            }
+        }
+    }
+}
+drainage_sens <- do.call(rbind, drainage_rows)
+# Holm per term and channel definition
+drainage_sens$p_holm_settings <- holm_across_settings(drainage_sens, group_cols = c("term", "min_order"))
+write.csv(drainage_sens, here("out", "drainage_density_sensitivity.csv"), row.names = FALSE)
+
+for (min_order in c(1, RIVER_MIN_ORDERS)) for (t in c("river_density", "farming_age")) {
+    x <- drainage_sens[drainage_sens$min_order == min_order & drainage_sens$term == t, ]
+    kv(glue("Order >= {min_order}: {TERM_LABELS[[t]]}"),
+       glue("{sum(x$p_holm_settings < 0.05)} Holm"), glue("of {nrow(x)} settings"))
+}
+
+# Table 1 (polygons) and S3 Table (points)
+
+areas <- GRID_AREAS
+richness_groups <- function(dataset) {
+    if (dataset == "polygons") c(n_family_poly = "Genealogical richness",
+                                 n_language_poly = "Language richness")
+    else c(n_family = "Genealogical richness", n_language = "Language richness")
+}
+
+# Coefficient (Holm p); * = Firth refit
+autologistic_cells <- autologistic_coefs[autologistic_coefs$term != "(Intercept)", ]
+autologistic_cells$cell <- paste0(
+    format_num(autologistic_cells$estimate), " (", format_p(autologistic_cells$p_holm_settings), ")",
+    ifelse(autologistic_cells$estimator == "Firth", "*", ""))
+
+count_cells <- function(df) {
+    x <- unique(df[c("target", "area_km2", "n", "n_hotspot")])
+    x$cell <- glue("{x$n} ({x$n_hotspot})")
+    x
+}
+
+TABLE_NOTES <- c(
+    "Entries: coefficient (Holm-adjusted p). Holm correction per term across the",
+    "20 settings (5 cell areas x 2 richness measures x 2 datasets). Covariates",
+    "standardized within each fit; the neighbor term is the proportion of a cell's",
+    "neighbors that are hotspots (0-1, not standardized).",
+    "* Firth bias-reduced fit (separation under maximum likelihood).",
+    glue("Hotspots: Getis-Ord Gi*, {HOTSPOT_LABEL}."))
+
+make_table <- function(cells, counts, dataset, terms, title, notes) {
+    tab <- unified_table(cells, counts, richness_groups(dataset), terms, areas)
+    list(df = tab, lines = c(title, "", text_table(tab, align = c("l", rep("r", length(areas)))),
+                             "", notes))
+}
+
+tables <- list(
+    table_1 = make_table(autologistic_cells, count_cells(autologistic_coefs), "polygons",
+                         c(COVARIATES, "autocov"),
+                         "Table 1. Autologistic regression, polygons (primary dataset)",
+                         TABLE_NOTES),
+    s3 = make_table(autologistic_cells, count_cells(autologistic_coefs), "points",
+                    c(COVARIATES, "autocov"),
+                    "S3 Table. Autologistic regression, points (cross-check dataset)",
+                    TABLE_NOTES)
+)
+
+writeLines(tables$table_1$lines, here("out", "table_1.txt"))
+write.csv(tables$table_1$df, here("out", "table_1.csv"), row.names = FALSE)
+write_pdf(tables$s3$lines, here("out", "S3_Table.pdf"))
+write.csv(tables$s3$df, here("out", "S3_Table.csv"), row.names = FALSE)
+
+# S4 Table
+
+drain_entry <- function(min_order, cell_size, col) {
+    r <- drainage_sens[drainage_sens$min_order == min_order & drainage_sens$area_km2 == cell_size &
+                       drainage_sens$target == col & drainage_sens$term == "river_density", ]
+    paste0(format_num(r$estimate), " (", format_p(r$p_holm_settings), ")",
+           ifelse(r$estimator == "Firth", "*", ""))
+}
+drain_si <- do.call(rbind, lapply(GRID_AREAS, function(cell_size) {
+    do.call(rbind, lapply(polygon_targets, function(col) {
+        e <- lapply(c(1, RIVER_MIN_ORDERS), drain_entry, cell_size = cell_size, col = col)
+        data.frame(`Cell area` = area_pretty(cell_size), `Richness` = sub(" (polygons)", "", targets[[col]], fixed = TRUE),
+                   `All channels` = e[[1]], `Order >= 2` = e[[2]], `Order >= 3` = e[[3]],
+                   check.names = FALSE)
+    }))
+}))
+write_pdf(c("S4 Table. Drainage density coefficient under three channel definitions, polygons.",
+            "Channels from MERIT Hydro-Vector (constant drainage-density network): all channels",
+            "(main covariate), or Strahler order >= 2 or >= 3 only. Density = channel length /",
+            "land area of the cell. Entries: autologistic standardized coefficient (Holm p",
+            "across the 20 settings; * Firth fit).", "",
+            text_table(drain_si, align = c("l", "l", rep("r", 3)))),
+          here("out", "S4_Table.pdf"))
+
+# S1 Text
 
 si <- list()
 for (cell_size in GRID_AREAS) {
     area_fits <- Filter(function(f) f$cell_size == cell_size, fits)
-    si <- c(si, unlist(lapply(area_fits, function(f) fit_block(f$res, f$area, f$label))))
+    si <- c(si, unlist(lapply(area_fits, function(f) {
+        holm <- autologistic_coefs[autologistic_coefs$target == f$target &
+                                   autologistic_coefs$area_km2 == f$cell_size &
+                                   autologistic_coefs$term != "(Intercept)", ]
+        fit_block(f$res, f$area, f$label, holm = holm)
+    })))
 }
 
 write_pdf(si, here("out", "S1_Text.pdf"))
 
-for (nm in names(main_fits)) {
-    f <- main_fits[[nm]]
-    section(glue("{sub('table_', 'Table ', nm)}: {f$label} at {f$area}"))
-    cat("\nPlain\n")
-    print(summary(f$res$model))
-    print(f$res$moran)
-    cat("\nAutologistic\n")
-    print(summary(f$res$model_auto))
-    print(f$res$moran_auto)
-}
+section("Table 1")
+cat(tables$table_1$lines, sep = "\n")
 
 section("Output")
-kv("Tables", "table_1.txt, table_2.txt, S1_Text.pdf, S1_Table.pdf", "out/")
+kv("Table 1", "table_1 (.txt, .csv)", "out/")
+kv("Supporting tables", "S1, S3, S4_Table.pdf", "out/ (S2: data/family_homelands.csv)")
+kv("S1 Text", "S1_Text.pdf", "out/")
 kv("Figures", glue("{length(list.files(here('plots'), pattern = '[.]tif$', recursive = TRUE))} files"), "plots/")
